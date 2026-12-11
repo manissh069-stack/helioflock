@@ -5,13 +5,38 @@ import sqlite3
 import time
 from typing import List, Optional
 
-DB_PATH = os.getenv("HELIOFLOCK_DB", "helioflock.db")
+SQLITE_PATH = os.getenv("HELIOFLOCK_DB", "helioflock.db")
+
+
+def _get_pg_url() -> str:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
+
+
+def _is_pg() -> bool:
+    return bool(_get_pg_url())
 
 
 def get_conn():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    if _is_pg():
+        import psycopg
+        from psycopg.rows import dict_row
+        return psycopg.connect(_get_pg_url(), row_factory=dict_row)
+    conn = sqlite3.connect(SQLITE_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _q(sql: str) -> str:
+    return sql.replace("?", "%s") if _is_pg() else sql
+
+
+def mask_key(raw_key: str) -> str:
+    if not raw_key or len(raw_key) < 12:
+        return "****"
+    return f"{raw_key[:10]}****{raw_key[-4:]}"
 
 
 def init_db():
@@ -23,7 +48,7 @@ def init_db():
             api_key TEXT PRIMARY KEY,
             customer_name TEXT NOT NULL,
             email TEXT DEFAULT '',
-            created_at REAL NOT NULL
+            created_at DOUBLE PRECISION NOT NULL
         )
     """)
 
@@ -39,22 +64,21 @@ def init_db():
             auto_migrate INTEGER DEFAULT 1,
             current_hub_id TEXT,
             current_hub_name TEXT,
-            current_hub_score REAL DEFAULT 0.0,
-            money_saved_usd REAL DEFAULT 0.0,
-            water_saved_liters REAL DEFAULT 0.0,
-            co2_avoided_kg REAL DEFAULT 0.0,
+            current_hub_score DOUBLE PRECISION DEFAULT 0.0,
+            money_saved_usd DOUBLE PRECISION DEFAULT 0.0,
+            water_saved_liters DOUBLE PRECISION DEFAULT 0.0,
+            co2_avoided_kg DOUBLE PRECISION DEFAULT 0.0,
             logs_json TEXT DEFAULT '[]',
             migrations_json TEXT DEFAULT '[]',
-            created_at REAL NOT NULL
+            created_at DOUBLE PRECISION NOT NULL
         )
     """)
 
-    # Seed one default key for your own testing & demoing
-    cur.execute("SELECT api_key FROM api_keys WHERE api_key = 'hf_demo_key_123'")
+    cur.execute(_q("SELECT api_key FROM api_keys WHERE api_key = ?"), ("hf_demo_key_123",))
     if not cur.fetchone():
         cur.execute(
-            "INSERT INTO api_keys (api_key, customer_name, email, created_at) VALUES (?, ?, ?, ?)",
-            ("hf_demo_key_123", "Founder Demo Workspace", "founder@helioflock.local", time.time()),
+            _q("INSERT INTO api_keys (api_key, customer_name, email, created_at) VALUES (?, ?, ?, ?)"),
+            ("hf_demo_key_123", "Founder Demo Workspace", "demo@helioflock.io", time.time()),
         )
 
     conn.commit()
@@ -65,8 +89,9 @@ def create_customer_key(customer_name: str, email: str = "") -> dict:
     key = "hf_live_" + secrets.token_hex(12)
     now = time.time()
     conn = get_conn()
-    conn.execute(
-        "INSERT INTO api_keys (api_key, customer_name, email, created_at) VALUES (?, ?, ?, ?)",
+    cur = conn.cursor()
+    cur.execute(
+        _q("INSERT INTO api_keys (api_key, customer_name, email, created_at) VALUES (?, ?, ?, ?)"),
         (key, customer_name, email, now),
     )
     conn.commit()
@@ -76,21 +101,36 @@ def create_customer_key(customer_name: str, email: str = "") -> dict:
 
 def verify_api_key(api_key: str) -> Optional[dict]:
     conn = get_conn()
-    row = conn.execute("SELECT * FROM api_keys WHERE api_key = ?", (api_key,)).fetchone()
+    cur = conn.cursor()
+    cur.execute(_q("SELECT * FROM api_keys WHERE api_key = ?"), (api_key,))
+    row = cur.fetchone()
     conn.close()
     return dict(row) if row else None
 
 
 def save_job(job_dict: dict, api_key: str = "hf_demo_key_123"):
     conn = get_conn()
-    conn.execute("""
-        INSERT OR REPLACE INTO jobs (
+    cur = conn.cursor()
+    sql = _q("""
+        INSERT INTO jobs (
             job_id, api_key, name, gpus, total_steps, current_step, status,
             auto_migrate, current_hub_id, current_hub_name, current_hub_score,
             money_saved_usd, water_saved_liters, co2_avoided_kg,
             logs_json, migrations_json, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
+        ON CONFLICT(job_id) DO UPDATE SET
+            current_step = excluded.current_step,
+            status = excluded.status,
+            current_hub_id = excluded.current_hub_id,
+            current_hub_name = excluded.current_hub_name,
+            current_hub_score = excluded.current_hub_score,
+            money_saved_usd = excluded.money_saved_usd,
+            water_saved_liters = excluded.water_saved_liters,
+            co2_avoided_kg = excluded.co2_avoided_kg,
+            logs_json = excluded.logs_json,
+            migrations_json = excluded.migrations_json
+    """)
+    cur.execute(sql, (
         job_dict["job_id"],
         api_key,
         job_dict["name"],
@@ -115,10 +155,12 @@ def save_job(job_dict: dict, api_key: str = "hf_demo_key_123"):
 
 def load_all_jobs(api_key: Optional[str] = None) -> List[dict]:
     conn = get_conn()
+    cur = conn.cursor()
     if api_key:
-        rows = conn.execute("SELECT * FROM jobs WHERE api_key = ? ORDER BY created_at DESC", (api_key,)).fetchall()
+        cur.execute(_q("SELECT * FROM jobs WHERE api_key = ? ORDER BY created_at DESC LIMIT 30"), (api_key,))
     else:
-        rows = conn.execute("SELECT * FROM jobs ORDER BY created_at DESC").fetchall()
+        cur.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 30")
+    rows = cur.fetchall()
     conn.close()
     result = []
     for r in rows:
@@ -132,7 +174,8 @@ def load_all_jobs(api_key: Optional[str] = None) -> List[dict]:
 
 def get_billing_ledger() -> List[dict]:
     conn = get_conn()
-    rows = conn.execute("""
+    cur = conn.cursor()
+    cur.execute("""
         SELECT
             a.customer_name,
             a.api_key,
@@ -142,18 +185,18 @@ def get_billing_ledger() -> List[dict]:
             COALESCE(SUM(j.co2_avoided_kg), 0) AS total_co2_kg
         FROM api_keys a
         LEFT JOIN jobs j ON a.api_key = j.api_key
-        GROUP BY a.api_key
+        GROUP BY a.api_key, a.customer_name
         ORDER BY total_saved_usd DESC
-    """).fetchall()
+    """)
+    rows = cur.fetchall()
     conn.close()
     ledger = []
     for r in rows:
         d = dict(r)
-        raw_key = d["api_key"]
-        d["api_key"] = f"{raw_key[:10]}****{raw_key[-4:]}" if len(raw_key) > 14 else "****"
-        d["helioflock_fee_15pct_usd"] = round(d["total_saved_usd"] * 0.15, 2)
-        d["total_saved_usd"] = round(d["total_saved_usd"], 2)
-        d["total_water_liters"] = round(d["total_water_liters"], 1)
-        d["total_co2_kg"] = round(d["total_co2_kg"], 2)
+        d["api_key"] = mask_key(d["api_key"])
+        d["helioflock_fee_15pct_usd"] = round(float(d["total_saved_usd"]) * 0.15, 2)
+        d["total_saved_usd"] = round(float(d["total_saved_usd"]), 2)
+        d["total_water_liters"] = round(float(d["total_water_liters"]), 1)
+        d["total_co2_kg"] = round(float(d["total_co2_kg"]), 2)
         ledger.append(d)
     return ledger

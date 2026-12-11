@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -10,7 +9,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     body { background-color: #070b14; color: #e2e8f0; }
-    #map { height: 390px; border-radius: 0.75rem; background: #0b1120; }
+    #map { height: 400px; border-radius: 0.75rem; background: #0b1120; }
     .leaflet-container { background: #0b1120; }
     .leaflet-tile-pane {
       filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(40%);
@@ -23,37 +22,36 @@
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
       <div>
-        <div class="flex items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
           <span class="inline-block w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
-          <h1 class="text-2xl font-bold tracking-tight text-white">HelioFlock <span class="text-emerald-400 text-sm font-medium">v1.1</span></h1>
+          <h1 class="text-2xl font-bold tracking-tight text-white">HelioFlock <span class="text-emerald-400 text-sm font-medium">v1.2</span></h1>
           <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Biomimetic AI Router</span>
+          <span id="infra-badge" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Checking infra...</span>
         </div>
-        <p class="text-xs text-slate-400 mt-1">Routes heavy AI &amp; batch workloads like migrating birds toward surplus sun, wind &amp; cold-air cooling—cutting bills 35–50% and saving freshwater.</p>
+        <p class="text-xs text-slate-400 mt-1">Routes AI &amp; batch compute like migrating birds toward surplus solar/wind, cold-air cooling &amp; cheap GPUs.</p>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <button onclick="toggleKeyModal()" class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
-          + Get Free API Key &amp; CLI
-        </button>
-      </div>
+      <button onclick="toggleKeyModal()" class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
+        + Get Free API Key &amp; CLI
+      </button>
     </div>
 
     <!-- Self-Serve Developer Onboarding Drawer -->
     <div id="key-modal" class="hidden bg-slate-900 border border-emerald-500/40 rounded-xl p-4 space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-bold text-emerald-400">Connect Your Own AI Training Script in 30 Seconds</h2>
+        <h2 class="text-sm font-bold text-emerald-400">Connect Any PyTorch / Python Script in 30 Seconds</h2>
         <button onclick="toggleKeyModal()" class="text-xs text-slate-400 hover:text-white">Close</button>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <input id="cust-name" placeholder="Company or Workspace Name (e.g. Acme AI)" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
+        <input id="cust-name" placeholder="Company or Workspace Name" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
         <input id="cust-email" placeholder="Work Email (optional)" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
-        <button onclick="generateApiKey()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg px-4 py-2 text-xs">Generate API Key</button>
+        <button onclick="generateApiKey()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg px-4 py-2 text-xs">Generate Private API Key</button>
       </div>
       <div id="key-result" class="hidden bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
-        <div>Your API Key (save this now): <code id="new-api-key" class="text-emerald-400 font-bold select-all"></code></div>
+        <div>Your API Key (copy &amp; save now—masked publicly for security): <code id="new-api-key" class="text-emerald-400 font-bold select-all"></code></div>
         <div class="flex flex-wrap items-center gap-3">
           <a href="/download/cli.py" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold">Download cli.py</a>
-          <span class="text-slate-400">Then run any Python/PyTorch script through HelioFlock:</span>
+          <span class="text-slate-400">Run your training script through HelioFlock:</span>
         </div>
         <pre id="cli-snippet" class="bg-black/70 p-2.5 rounded text-[11px] text-amber-300 overflow-x-auto select-all"></pre>
       </div>
@@ -90,7 +88,7 @@
       </div>
     </div>
 
-    <!-- Top Row: Map + Launch Panel -->
+    <!-- Top Row: Map + Dual Launch Panel -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <div class="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-xl p-3">
         <div class="flex items-center justify-between mb-2 px-1">
@@ -102,11 +100,17 @@
 
       <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-4">
         <div>
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-emerald-400 mb-3">Launch Sandbox AI Job</h2>
-          <div class="space-y-3 text-sm">
+          <!-- Mode Tabs -->
+          <div class="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 mb-3 text-xs font-semibold">
+            <button id="tab-sandbox" onclick="switchTab('sandbox')" class="py-1.5 rounded bg-emerald-500/20 text-emerald-300">Sandbox Demo</button>
+            <button id="tab-runpod" onclick="switchTab('runpod')" class="py-1.5 rounded text-slate-400 hover:text-white">Real RunPod GPU</button>
+          </div>
+
+          <!-- Sandbox Launch Form -->
+          <div id="panel-sandbox" class="space-y-3 text-sm">
             <div>
               <label class="block text-xs text-slate-400 mb-1">Job Name</label>
-              <input id="job-name" value="med-vision-lora-v1" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-emerald-500" />
+              <input id="job-name" value="med-vision-lora-v1" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white" />
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
@@ -122,21 +126,35 @@
               <input id="job-automigrate" type="checkbox" checked class="accent-emerald-500 w-4 h-4" />
               Auto-migrate mid-run if a cleaner/cheaper hub surges
             </label>
+            <button onclick="launchJob()" class="mt-2 w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+              Launch &amp; Auto-Route Job
+            </button>
+            <p id="launch-msg" class="text-xs text-rose-400 hidden"></p>
           </div>
-          <button onclick="launchJob()" class="mt-4 w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
-            Launch &amp; Auto-Route Job
-          </button>
+
+          <!-- Real BYOC RunPod Form -->
+          <div id="panel-runpod" class="hidden space-y-2.5 text-xs">
+            <p class="text-slate-400">Uses your RunPod key ephemerally to boot a real GPU pod in the optimal hub (never stored on our servers).</p>
+            <input id="rp-hf-key" placeholder="HelioFlock API Key (e.g. hf_demo_key_123)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-white" />
+            <input id="rp-key" type="password" placeholder="Your RunPod API Key (ephemeral)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-white" />
+            <div class="grid grid-cols-2 gap-2">
+              <select id="rp-gpu" class="bg-slate-950 border border-slate-700 rounded px-2 py-2 text-white">
+                <option value="NVIDIA GeForce RTX 4090">RTX 4090</option>
+                <option value="NVIDIA A100 80GB PCIe">A100 80GB</option>
+                <option value="NVIDIA H100 80GB HBM3">H100 80GB</option>
+              </select>
+              <input id="rp-count" type="number" value="1" min="1" max="8" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-white" />
+            </div>
+            <button onclick="deployRealRunPod()" class="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm transition">
+              Deploy Real RunPod GPU
+            </button>
+            <p id="rp-msg" class="text-xs text-amber-300 hidden"></p>
+          </div>
         </div>
 
-        <div class="border-t border-slate-800 pt-3">
-          <div class="flex items-center justify-between text-xs text-slate-400 mb-1.5">
-            <span>Optional: Electricity Maps Key</span>
-            <span id="em-status" class="text-slate-500">Open-Meteo Live</span>
-          </div>
-          <div class="flex gap-2">
-            <input id="em-token" type="password" placeholder="Paste token for live grid CO2" class="flex-1 bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-white" />
-            <button onclick="saveToken()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded text-xs font-medium">Save</button>
-          </div>
+        <div class="border-t border-slate-800 pt-2.5 flex items-center justify-between text-[11px] text-slate-400">
+          <span>Telemetry Source:</span>
+          <span id="em-status" class="text-emerald-400 font-medium">Open-Meteo Live</span>
         </div>
       </div>
     </div>
@@ -145,7 +163,7 @@
     <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
       <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 mb-3">Active Jobs, Checkpoints &amp; Verified Impact Receipt</h2>
       <div id="jobs-container" class="space-y-3 text-sm text-slate-400">
-        No jobs running yet. Click <span class="text-emerald-400 font-semibold">Launch &amp; Auto-Route Job</span> or connect your script via <span class="text-emerald-400 font-semibold">Get Free API Key</span>!
+        No jobs running yet. Click <span class="text-emerald-400 font-semibold">Launch &amp; Auto-Route Job</span> or connect via <span class="text-emerald-400 font-semibold">Get Free API Key</span>!
       </div>
     </div>
 
@@ -202,6 +220,14 @@
     let routesLayer = L.layerGroup().addTo(map);
     let latestHubs = {};
 
+    function switchTab(tab) {
+      const isSandbox = tab === 'sandbox';
+      document.getElementById('panel-sandbox').classList.toggle('hidden', !isSandbox);
+      document.getElementById('panel-runpod').classList.toggle('hidden', isSandbox);
+      document.getElementById('tab-sandbox').className = isSandbox ? 'py-1.5 rounded bg-emerald-500/20 text-emerald-300' : 'py-1.5 rounded text-slate-400 hover:text-white';
+      document.getElementById('tab-runpod').className = !isSandbox ? 'py-1.5 rounded bg-sky-500/20 text-sky-300' : 'py-1.5 rounded text-slate-400 hover:text-white';
+    }
+
     function toggleKeyModal() {
       document.getElementById('key-modal').classList.toggle('hidden');
     }
@@ -229,7 +255,8 @@
       const data = await res.json();
 
       document.getElementById('winner-badge').textContent = `Optimal Target: ${data.winner.name} (${data.winner.flock_score}/100)`;
-      document.getElementById('em-status').textContent = data.has_electricity_maps ? 'ElectricityMaps LIVE' : 'Open-Meteo Live + Grid Baselines';
+      document.getElementById('em-status').textContent = data.winner.data_source;
+      document.getElementById('infra-badge').textContent = `${data.database} • ${data.r2_enabled ? 'R2 Cloud Vault' : 'Local Vault'}`;
 
       document.querySelectorAll('.sim-btn').forEach(b => b.classList.remove('ring-2', 'ring-emerald-400'));
       const activeBtn = document.getElementById('sim-' + data.active_simulation);
@@ -322,9 +349,10 @@
                 <span class="text-xs text-slate-500">#${job.job_id} • ${job.gpus} GPUs</span>
                 <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${statusColors[job.status] || 'bg-slate-800'}">${job.status}</span>
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-2">
                 <span class="text-xs text-slate-300">Hub: <strong class="text-emerald-400">${job.current_hub_name}</strong></span>
-                ${job.status === 'RUNNING' ? `<button onclick="forceMigrate('${job.job_id}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-amber-300 border border-slate-700">Test Migrate Now</button>` : ''}
+                <a href="/api/jobs/${job.job_id}/certificate" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-sky-300 border border-slate-700">Receipt JSON</a>
+                ${job.status === 'RUNNING' ? `<button onclick="forceMigrate('${job.job_id}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-amber-300 border border-slate-700">Migrate</button>` : ''}
               </div>
             </div>
             <div>
@@ -369,7 +397,9 @@
     }
 
     async function launchJob() {
-      await fetch('/api/jobs', {
+      const msg = document.getElementById('launch-msg');
+      msg.classList.add('hidden');
+      const res = await fetch('/api/jobs', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
@@ -379,8 +409,35 @@
           auto_migrate: document.getElementById('job-automigrate').checked,
         }),
       });
+      if (!res.ok) {
+        const err = await res.json();
+        msg.textContent = err.detail || 'Launch failed';
+        msg.classList.remove('hidden');
+      }
       await refreshJobs();
       await refreshLedger();
+    }
+
+    async function deployRealRunPod() {
+      const msg = document.getElementById('rp-msg');
+      msg.textContent = 'Deploying on RunPod...';
+      msg.classList.remove('hidden');
+      const res = await fetch('/api/cloud/deploy-runpod', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': document.getElementById('rp-hf-key').value.trim(),
+          'X-RunPod-Key': document.getElementById('rp-key').value.trim(),
+        },
+        body: JSON.stringify({
+          name: 'helioflock-gpu',
+          gpu_type_id: document.getElementById('rp-gpu').value,
+          gpu_count: parseInt(document.getElementById('rp-count').value || '1', 10),
+        }),
+      });
+      const data = await res.json();
+      msg.textContent = res.ok ? `Pod ${data.pod.id} deployed in ${data.target_hub.name}!` : (data.detail || 'Error');
+      await refreshJobs();
     }
 
     async function forceMigrate(jobId) {
@@ -393,15 +450,6 @@
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ scenario }),
-      });
-      await refreshRadar();
-    }
-
-    async function saveToken() {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ electricity_maps_token: document.getElementById('em-token').value }),
       });
       await refreshRadar();
     }

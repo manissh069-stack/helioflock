@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Dict, List
 
 from cloud_vault import sync_checkpoint
-from db import init_db, load_all_jobs, save_job
+from db import init_db, load_all_jobs, mask_key, save_job
 from engine import (
     BASELINE_CO2_KG_PER_KWH,
     BASELINE_PRICE_HR,
@@ -21,6 +21,7 @@ from engine import (
 
 WORKSPACE_DIR = os.path.abspath("workspaces")
 os.makedirs(WORKSPACE_DIR, exist_ok=True)
+MAX_CONCURRENT_SANDBOX_JOBS = 2
 
 
 @dataclass
@@ -46,6 +47,12 @@ class JobRecord:
     def to_dict(self) -> dict:
         return asdict(self)
 
+    def to_public_dict(self) -> dict:
+        """Never expose raw customer API keys in public GET responses."""
+        d = asdict(self)
+        d["api_key"] = mask_key(d.get("api_key", ""))
+        return d
+
 
 class JobManager:
     def __init__(self):
@@ -56,6 +63,9 @@ class JobManager:
             if d["status"] in ("RUNNING", "MIGRATING"):
                 d["status"] = "INTERRUPTED"
             self.jobs[d["job_id"]] = JobRecord(**d)
+
+    def active_sandbox_count(self) -> int:
+        return sum(1 for jid, proc in self.processes.items() if proc.poll() is None)
 
     def _job_ckpt_dir(self, job_id: str) -> str:
         return os.path.join(WORKSPACE_DIR, job_id)
@@ -88,20 +98,33 @@ class JobManager:
 
     def _accumulate_savings(self, job: JobRecord, simulated_hours: float):
         hub = getattr(job, "_active_hub_obj", None)
-        if not hub:
-            return
+        # Fallback pricing/water if server reloaded mid-external-job
+        price_hr = hub.gpu_price_usd_hr if hub else 2.05
+        water_l = hub.water_liters_per_kwh if hub else 0.12
+        clean_pct = hub.effective_clean_pct if hub else 92.0
+
         gpu_hours = job.gpus * simulated_hours
         kwh = gpu_hours * GPU_POWER_KW
 
-        saved_usd = max(0.0, (BASELINE_PRICE_HR - hub.gpu_price_usd_hr) * gpu_hours)
-        saved_water = max(0.0, (BASELINE_WATER_L_PER_KWH - hub.water_liters_per_kwh) * kwh)
-        saved_co2 = max(0.0, (BASELINE_CO2_KG_PER_KWH * (hub.effective_clean_pct / 100.0)) * kwh)
+        saved_usd = max(0.0, (BASELINE_PRICE_HR - price_hr) * gpu_hours)
+        saved_water = max(0.0, (BASELINE_WATER_L_PER_KWH - water_l) * kwh)
+        saved_co2 = max(0.0, (BASELINE_CO2_KG_PER_KWH * (clean_pct / 100.0)) * kwh)
 
         job.money_saved_usd = round(job.money_saved_usd + saved_usd, 2)
         job.water_saved_liters = round(job.water_saved_liters + saved_water, 1)
         job.co2_avoided_kg = round(job.co2_avoided_kg + saved_co2, 2)
 
-    async def launch_job(self, name: str, gpus: int, total_steps: int, auto_migrate: bool = True, api_key: str = "hf_demo_key_123") -> JobRecord:
+    async def launch_job(
+        self,
+        name: str,
+        gpus: int,
+        total_steps: int,
+        auto_migrate: bool = True,
+        api_key: str = "hf_demo_key_123",
+    ) -> JobRecord:
+        if self.active_sandbox_count() >= MAX_CONCURRENT_SANDBOX_JOBS:
+            raise RuntimeError(f"Sandbox limit reached ({MAX_CONCURRENT_SANDBOX_JOBS} concurrent jobs max). Use CLI or BYOC RunPod for unlimited runs.")
+
         hubs = await evaluate_all_hubs()
         best = hubs[0]
 
@@ -158,7 +181,7 @@ class JobManager:
             if job.current_step >= job.total_steps:
                 job.status = "COMPLETED"
                 self._sync_to_zero_egress_vault(job)
-                self._append_log(job, f"Job completed! Total saved: ${job.money_saved_usd} | {job.water_saved_liters}L water")
+                self._append_log(job, f"Job completed! Saved ${job.money_saved_usd} | {job.water_saved_liters}L water")
             elif rc != 0:
                 job.status = "FAILED"
             save_job(job.to_dict(), job.api_key)

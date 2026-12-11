@@ -1,8 +1,11 @@
 import asyncio
 import os
+import time
 from dataclasses import dataclass, asdict
 from typing import Dict, List, Optional
 import httpx
+
+from providers import fetch_live_gpu_market
 
 DATA_CENTER_HUBS = [
     {
@@ -15,6 +18,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "IS",
         "base_grid_clean_pct": 100.0,
         "gpu_price_usd_hr": 1.95,
+        "regional_discount": 0.90,
     },
     {
         "id": "se-stockholm",
@@ -26,6 +30,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "SE-SE3",
         "base_grid_clean_pct": 96.0,
         "gpu_price_usd_hr": 2.15,
+        "regional_discount": 0.96,
     },
     {
         "id": "ca-montreal",
@@ -37,6 +42,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "CA-QC",
         "base_grid_clean_pct": 99.0,
         "gpu_price_usd_hr": 2.35,
+        "regional_discount": 1.00,
     },
     {
         "id": "us-west-texas",
@@ -48,6 +54,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "US-TEX-ERCO",
         "base_grid_clean_pct": 58.0,
         "gpu_price_usd_hr": 1.75,
+        "regional_discount": 0.85,
     },
     {
         "id": "es-madrid",
@@ -59,6 +66,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "ES",
         "base_grid_clean_pct": 68.0,
         "gpu_price_usd_hr": 2.05,
+        "regional_discount": 0.92,
     },
     {
         "id": "jp-sapporo",
@@ -70,6 +78,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "JP-HKD",
         "base_grid_clean_pct": 62.0,
         "gpu_price_usd_hr": 2.25,
+        "regional_discount": 0.98,
     },
     {
         "id": "us-arizona",
@@ -81,6 +90,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "US-SW-AZPS",
         "base_grid_clean_pct": 38.0,
         "gpu_price_usd_hr": 3.49,
+        "regional_discount": 1.35,
     },
     {
         "id": "sg-singapore",
@@ -92,6 +102,7 @@ DATA_CENTER_HUBS = [
         "em_zone": "SG",
         "base_grid_clean_pct": 18.0,
         "gpu_price_usd_hr": 3.30,
+        "regional_discount": 1.28,
     },
 ]
 
@@ -100,11 +111,15 @@ BASELINE_WATER_L_PER_KWH = 1.80
 BASELINE_CO2_KG_PER_KWH = 0.42
 GPU_POWER_KW = 0.70
 
-# Runtime configuration & live event simulations (for testing migration triggers)
 RUNTIME_CONFIG = {
     "electricity_maps_token": os.getenv("ELECTRICITY_MAPS_TOKEN", ""),
-    "active_simulation": "none",  # none | texas_solar_surge | nordic_price_spike | global_heatwave
+    "runpod_api_key": os.getenv("RUNPOD_API_KEY", ""),
+    "active_simulation": "none",
 }
+
+# 60-second weather & grid cache so public traffic never rate-limits Open-Meteo
+_TELEMETRY_CACHE: Dict[str, dict] = {}
+_TELEMETRY_TS = 0.0
 
 
 @dataclass
@@ -130,7 +145,7 @@ class HubScore:
         return asdict(self)
 
 
-async def fetch_live_weather(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
+async def _fetch_live_weather(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
     url = "https://api.open-meteo.com/v1/forecast"
     params = {
         "latitude": lat,
@@ -150,7 +165,7 @@ async def fetch_live_weather(client: httpx.AsyncClient, lat: float, lon: float) 
         }
 
 
-async def fetch_grid_clean_pct(client: httpx.AsyncClient, zone: str, fallback: float) -> Optional[float]:
+async def _fetch_grid_clean_pct(client: httpx.AsyncClient, zone: str) -> Optional[float]:
     token = RUNTIME_CONFIG.get("electricity_maps_token", "").strip()
     if not token:
         return None
@@ -158,26 +173,24 @@ async def fetch_grid_clean_pct(client: httpx.AsyncClient, zone: str, fallback: f
         url = f"https://api.electricitymap.org/v3/power-breakdown/latest?zone={zone}"
         resp = await client.get(url, headers={"auth-token": token}, timeout=5.0)
         resp.raise_for_status()
-        data = resp.json()
-        pct = data.get("renewablePercentage")
+        pct = resp.json().get("renewablePercentage")
         return float(pct) if pct is not None else None
     except Exception:
         return None
 
 
-def apply_simulation(hub: dict, weather: dict) -> tuple[dict, float]:
-    """Lets you test live migration reactions to sudden weather/price/grid events."""
+def _apply_simulation(hub: dict, weather: dict, base_price: float) -> tuple[dict, float]:
     w = dict(weather)
-    price = hub["gpu_price_usd_hr"]
+    price = base_price
     sim = RUNTIME_CONFIG["active_simulation"]
 
     if sim == "texas_solar_surge" and hub["id"] == "us-west-texas":
         w["shortwave_radiation"] = 980.0
         w["wind_speed_10m"] = 36.0
         w["temperature_2m"] = 11.0
-        price = 0.85  # Surplus power drops spot GPU price massively!
+        price = 0.85
     elif sim == "nordic_price_spike" and hub["id"] in ("is-reykjavik", "se-stockholm"):
-        price = 3.60  # Sudden GPU scarcity spikes Nordic prices
+        price = 3.60
     elif sim == "global_heatwave":
         if hub["id"] in ("us-west-texas", "es-madrid", "us-arizona"):
             w["temperature_2m"] = 43.0
@@ -188,8 +201,9 @@ def apply_simulation(hub: dict, weather: dict) -> tuple[dict, float]:
     return w, price
 
 
-def score_hub(hub: dict, weather: dict, live_clean_pct: Optional[float]) -> HubScore:
-    w, gpu_price = apply_simulation(hub, weather)
+def _score_hub(hub: dict, weather: dict, live_clean_pct: Optional[float], live_h100_price: Optional[float]) -> HubScore:
+    base_price = round(live_h100_price * hub["regional_discount"], 2) if live_h100_price else hub["gpu_price_usd_hr"]
+    w, gpu_price = _apply_simulation(hub, weather, base_price)
 
     temp_c = float(w.get("temperature_2m", 15.0))
     humidity = float(w.get("relative_humidity_2m", 50.0))
@@ -205,7 +219,9 @@ def score_hub(hub: dict, weather: dict, live_clean_pct: Optional[float]) -> HubS
         effective_clean_pct = min(100.0, hub["base_grid_clean_pct"] + (solar_boost + wind_boost) * 0.45)
         source = "Open-Meteo Live"
 
-    # Cold-air free cooling -> drastically lower water evaporation
+    if live_h100_price:
+        source += " + RunPod Live"
+
     if temp_c <= 12.0:
         water_l_per_kwh = 0.08
     elif temp_c >= 30.0:
@@ -248,12 +264,37 @@ def score_hub(hub: dict, weather: dict, live_clean_pct: Optional[float]) -> HubS
 
 
 async def evaluate_all_hubs() -> List[HubScore]:
-    async with httpx.AsyncClient() as client:
-        weather_tasks = [fetch_live_weather(client, h["lat"], h["lon"]) for h in DATA_CENTER_HUBS]
-        grid_tasks = [fetch_grid_clean_pct(client, h["em_zone"], h["base_grid_clean_pct"]) for h in DATA_CENTER_HUBS]
-        weathers, grids = await asyncio.gather(
-            asyncio.gather(*weather_tasks),
-            asyncio.gather(*grid_tasks),
+    global _TELEMETRY_TS, _TELEMETRY_CACHE
+    now = time.time()
+
+    if not _TELEMETRY_CACHE or (now - _TELEMETRY_TS) > 60:
+        async with httpx.AsyncClient() as client:
+            weather_tasks = [_fetch_live_weather(client, h["lat"], h["lon"]) for h in DATA_CENTER_HUBS]
+            grid_tasks = [_fetch_grid_clean_pct(client, h["em_zone"]) for h in DATA_CENTER_HUBS]
+            weathers, grids = await asyncio.gather(
+                asyncio.gather(*weather_tasks),
+                asyncio.gather(*grid_tasks),
+            )
+        _TELEMETRY_CACHE = {
+            h["id"]: {"weather": w, "grid": g}
+            for h, w, g in zip(DATA_CENTER_HUBS, weathers, grids)
+        }
+        _TELEMETRY_TS = now
+
+    market = await fetch_live_gpu_market(RUNTIME_CONFIG.get("runpod_api_key", ""))
+    live_h100 = None
+    for gpu_name, price in market.items():
+        if "H100" in gpu_name:
+            live_h100 = price
+            break
+
+    scored = [
+        _score_hub(
+            h,
+            _TELEMETRY_CACHE[h["id"]]["weather"],
+            _TELEMETRY_CACHE[h["id"]]["grid"],
+            live_h100,
         )
-    scored = [score_hub(h, w, g) for h, w, g in zip(DATA_CENTER_HUBS, weathers, grids)]
+        for h in DATA_CENTER_HUBS
+    ]
     return sorted(scored, key=lambda x: x.flock_score, reverse=True)
