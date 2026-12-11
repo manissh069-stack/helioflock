@@ -1,13 +1,16 @@
 import asyncio
-from fastapi import FastAPI, HTTPException
+import time
+import uuid
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from db import create_customer_key, get_billing_ledger, init_db, save_job, verify_api_key
 from engine import RUNTIME_CONFIG, evaluate_all_hubs
-from runner import job_manager
+from runner import JobRecord, job_manager
 
-app = FastAPI(title="HelioFlock OS", version="1.0.0")
+app = FastAPI(title="HelioFlock OS", version="1.1.0")
+init_db()
 
 
 class LaunchJobRequest(BaseModel):
@@ -18,11 +21,27 @@ class LaunchJobRequest(BaseModel):
 
 
 class SimulateRequest(BaseModel):
-    scenario: str  # none | texas_solar_surge | nordic_price_spike | global_heatwave
+    scenario: str
 
 
 class SettingsRequest(BaseModel):
     electricity_maps_token: str = ""
+
+
+class CreateKeyRequest(BaseModel):
+    customer_name: str = Field(..., min_length=2, max_length=80)
+    email: str = ""
+
+
+class ExternalRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    gpus: int = Field(8, ge=1, le=512)
+    total_steps: int = Field(20, ge=1, le=5000)
+
+
+class HeartbeatRequest(BaseModel):
+    current_step: int
+    log: str = ""
 
 
 @app.on_event("startup")
@@ -33,6 +52,11 @@ async def startup_event():
 @app.get("/")
 async def serve_ui():
     return FileResponse("static/index.html")
+
+
+@app.get("/download/cli.py")
+async def download_cli():
+    return FileResponse("cli.py", media_type="text/x-python", filename="cli.py")
 
 
 @app.get("/api/radar")
@@ -49,7 +73,13 @@ async def get_radar():
 @app.get("/api/jobs")
 async def list_jobs():
     jobs = sorted(job_manager.jobs.values(), key=lambda j: j.created_at, reverse=True)
-    return {"jobs": [j.to_dict() for j in jobs]}
+    totals = {
+        "total_money_saved": round(sum(j.money_saved_usd for j in jobs), 2),
+        "total_water_saved": round(sum(j.water_saved_liters for j in jobs), 1),
+        "total_co2_avoided": round(sum(j.co2_avoided_kg for j in jobs), 2),
+        "total_migrations": sum(len(j.migration_history) for j in jobs),
+    }
+    return {"totals": totals, "jobs": [j.to_dict() for j in jobs[:15]]}
 
 
 @app.post("/api/jobs")
@@ -88,32 +118,11 @@ async def set_simulation(req: SimulateRequest):
 async def update_settings(req: SettingsRequest):
     RUNTIME_CONFIG["electricity_maps_token"] = req.electricity_maps_token.strip()
     return {"ok": True, "has_electricity_maps": bool(RUNTIME_CONFIG["electricity_maps_token"])}
-from fastapi import Header
-from db import init_db, create_customer_key, verify_api_key, save_job, get_billing_ledger
-
-# Initialize DB on import/startup
-init_db()
-
-
-class CreateKeyRequest(BaseModel):
-    customer_name: str
-    email: str = ""
-
-
-class ExternalRegisterRequest(BaseModel):
-    name: str
-    gpus: int = 8
-    total_steps: int = 20
-
-
-class HeartbeatRequest(BaseModel):
-    current_step: int
-    log: str = ""
 
 
 @app.post("/api/keys")
 async def create_key(req: CreateKeyRequest):
-    return create_customer_key(req.customer_name, req.email)
+    return create_customer_key(req.customer_name.strip(), req.email.strip())
 
 
 @app.get("/api/ledger")
@@ -127,8 +136,6 @@ async def register_external_job(req: ExternalRegisterRequest, x_api_key: str = H
     if not customer:
         raise HTTPException(status_code=401, detail="Invalid API Key")
 
-    import uuid, time
-    from runner import JobRecord
     hubs = await evaluate_all_hubs()
     best = hubs[0]
     job_id = str(uuid.uuid4())[:8]
@@ -143,9 +150,9 @@ async def register_external_job(req: ExternalRegisterRequest, x_api_key: str = H
         current_hub_name=best.name,
         current_hub_score=best.flock_score,
         logs=[f"[{time.strftime('%H:%M:%S')}] External CLI registered by {customer['customer_name']} -> {best.name}"],
+        api_key=x_api_key,
     )
     job._active_hub_obj = best
-    job.api_key = x_api_key
     job_manager.jobs[job_id] = job
     save_job(job.to_dict(), x_api_key)
     return {"job": job.to_dict(), "target_hub": best.to_dict()}

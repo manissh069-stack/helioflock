@@ -149,6 +149,8 @@ def get_billing_ledger() -> List[dict]:
     ledger = []
     for r in rows:
         d = dict(r)
+        raw_key = d["api_key"]
+        d["api_key"] = f"{raw_key[:10]}****{raw_key[-4:]}" if len(raw_key) > 14 else "****"
         d["helioflock_fee_15pct_usd"] = round(d["total_saved_usd"] * 0.15, 2)
         d["total_saved_usd"] = round(d["total_saved_usd"], 2)
         d["total_water_liters"] = round(d["total_water_liters"], 1)
