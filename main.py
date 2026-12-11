@@ -179,6 +179,11 @@ async def external_complete(job_id: str, x_api_key: str = Header(...)):
         raise HTTPException(status_code=401, detail="Invalid API Key")
     job = job_manager.jobs.get(job_id)
     if job:
+        remaining = max(0, job.total_steps - job.current_step)
+        if remaining > 0:
+            job.current_step = job.total_steps
+            job_manager._accumulate_savings(job, remaining * 0.5)
         job.status = "COMPLETED"
+        job_manager._append_log(job, f"External job completed ({job.total_steps}/{job.total_steps} steps).")
         save_job(job.to_dict(), x_api_key)
     return {"ok": True}
