@@ -1,0 +1,6 @@
+venv/
+__pycache__/
+workspaces/
+r2_vault/
+*.db
+.env
