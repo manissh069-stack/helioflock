@@ -19,6 +19,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 100.0,
         "gpu_price_usd_hr": 1.95,
         "regional_discount": 0.90,
+        "fallback_weather": {"temperature_2m": 4.0, "relative_humidity_2m": 75.0, "wind_speed_10m": 22.0, "shortwave_radiation": 90.0},
     },
     {
         "id": "se-stockholm",
@@ -31,6 +32,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 96.0,
         "gpu_price_usd_hr": 2.15,
         "regional_discount": 0.96,
+        "fallback_weather": {"temperature_2m": 7.0, "relative_humidity_2m": 70.0, "wind_speed_10m": 16.0, "shortwave_radiation": 140.0},
     },
     {
         "id": "ca-montreal",
@@ -43,6 +45,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 99.0,
         "gpu_price_usd_hr": 2.35,
         "regional_discount": 1.00,
+        "fallback_weather": {"temperature_2m": 9.0, "relative_humidity_2m": 62.0, "wind_speed_10m": 14.0, "shortwave_radiation": 210.0},
     },
     {
         "id": "us-west-texas",
@@ -55,6 +58,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 58.0,
         "gpu_price_usd_hr": 1.75,
         "regional_discount": 0.85,
+        "fallback_weather": {"temperature_2m": 22.0, "relative_humidity_2m": 32.0, "wind_speed_10m": 24.0, "shortwave_radiation": 620.0},
     },
     {
         "id": "es-madrid",
@@ -67,6 +71,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 68.0,
         "gpu_price_usd_hr": 2.05,
         "regional_discount": 0.92,
+        "fallback_weather": {"temperature_2m": 19.0, "relative_humidity_2m": 45.0, "wind_speed_10m": 12.0, "shortwave_radiation": 520.0},
     },
     {
         "id": "jp-sapporo",
@@ -79,6 +84,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 62.0,
         "gpu_price_usd_hr": 2.25,
         "regional_discount": 0.98,
+        "fallback_weather": {"temperature_2m": 8.0, "relative_humidity_2m": 66.0, "wind_speed_10m": 15.0, "shortwave_radiation": 180.0},
     },
     {
         "id": "us-arizona",
@@ -91,6 +97,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 38.0,
         "gpu_price_usd_hr": 3.49,
         "regional_discount": 1.35,
+        "fallback_weather": {"temperature_2m": 34.0, "relative_humidity_2m": 18.0, "wind_speed_10m": 9.0, "shortwave_radiation": 750.0},
     },
     {
         "id": "sg-singapore",
@@ -103,6 +110,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 18.0,
         "gpu_price_usd_hr": 3.30,
         "regional_discount": 1.28,
+        "fallback_weather": {"temperature_2m": 31.0, "relative_humidity_2m": 82.0, "wind_speed_10m": 8.0, "shortwave_radiation": 480.0},
     },
 ]
 
@@ -117,9 +125,9 @@ RUNTIME_CONFIG = {
     "active_simulation": "none",
 }
 
-# 60-second weather & grid cache so public traffic never rate-limits Open-Meteo
 _TELEMETRY_CACHE: Dict[str, dict] = {}
 _TELEMETRY_TS = 0.0
+_TELEMETRY_IS_LIVE = False
 
 
 @dataclass
@@ -145,24 +153,25 @@ class HubScore:
         return asdict(self)
 
 
-async def _fetch_live_weather(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
+async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict], bool]:
+    """Fetches ALL 8 hubs in 1 single Open-Meteo request to avoid rate limits."""
+    lats = ",".join(str(h["lat"]) for h in DATA_CENTER_HUBS)
+    lons = ",".join(str(h["lon"]) for h in DATA_CENTER_HUBS)
     url = "https://api.open-meteo.com/v1/forecast"
     params = {
-        "latitude": lat,
-        "longitude": lon,
+        "latitude": lats,
+        "longitude": lons,
         "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation",
     }
     try:
-        resp = await client.get(url, params=params, timeout=6.0)
+        resp = await client.get(url, params=params, headers={"User-Agent": "HelioFlock/1.2"}, timeout=10.0)
         resp.raise_for_status()
-        return resp.json().get("current", {})
+        payload = resp.json()
+        if isinstance(payload, list) and len(payload) == len(DATA_CENTER_HUBS):
+            return [item.get("current", h["fallback_weather"]) for item, h in zip(payload, DATA_CENTER_HUBS)], True
     except Exception:
-        return {
-            "temperature_2m": 15.0,
-            "relative_humidity_2m": 50.0,
-            "wind_speed_10m": 12.0,
-            "shortwave_radiation": 200.0,
-        }
+        pass
+    return [h["fallback_weather"] for h in DATA_CENTER_HUBS], False
 
 
 async def _fetch_grid_clean_pct(client: httpx.AsyncClient, zone: str) -> Optional[float]:
@@ -201,7 +210,13 @@ def _apply_simulation(hub: dict, weather: dict, base_price: float) -> tuple[dict
     return w, price
 
 
-def _score_hub(hub: dict, weather: dict, live_clean_pct: Optional[float], live_h100_price: Optional[float]) -> HubScore:
+def _score_hub(
+    hub: dict,
+    weather: dict,
+    live_clean_pct: Optional[float],
+    live_h100_price: Optional[float],
+    weather_is_live: bool,
+) -> HubScore:
     base_price = round(live_h100_price * hub["regional_discount"], 2) if live_h100_price else hub["gpu_price_usd_hr"]
     w, gpu_price = _apply_simulation(hub, weather, base_price)
 
@@ -212,12 +227,12 @@ def _score_hub(hub: dict, weather: dict, live_clean_pct: Optional[float], live_h
 
     if live_clean_pct is not None:
         effective_clean_pct = live_clean_pct
-        source = "Open-Meteo + ElectricityMaps"
+        source = ("Open-Meteo Live" if weather_is_live else "Climate Baseline") + " + ElectricityMaps"
     else:
         solar_boost = min(25.0, (solar_wm2 / 800.0) * 25.0)
         wind_boost = min(18.0, (wind_kmh / 35.0) * 18.0)
         effective_clean_pct = min(100.0, hub["base_grid_clean_pct"] + (solar_boost + wind_boost) * 0.45)
-        source = "Open-Meteo Live"
+        source = "Open-Meteo Live" if weather_is_live else "Climate Baseline (Retry pending)"
 
     if live_h100_price:
         source += " + RunPod Live"
@@ -264,22 +279,21 @@ def _score_hub(hub: dict, weather: dict, live_clean_pct: Optional[float], live_h
 
 
 async def evaluate_all_hubs() -> List[HubScore]:
-    global _TELEMETRY_TS, _TELEMETRY_CACHE
+    global _TELEMETRY_TS, _TELEMETRY_CACHE, _TELEMETRY_IS_LIVE
     now = time.time()
+    ttl = 300 if _TELEMETRY_IS_LIVE else 20  # Cache 5 mins if live; retry in 20s if fallback
 
-    if not _TELEMETRY_CACHE or (now - _TELEMETRY_TS) > 60:
+    if not _TELEMETRY_CACHE or (now - _TELEMETRY_TS) > ttl:
         async with httpx.AsyncClient() as client:
-            weather_tasks = [_fetch_live_weather(client, h["lat"], h["lon"]) for h in DATA_CENTER_HUBS]
+            weathers, is_live = await _fetch_all_weather_batch(client)
             grid_tasks = [_fetch_grid_clean_pct(client, h["em_zone"]) for h in DATA_CENTER_HUBS]
-            weathers, grids = await asyncio.gather(
-                asyncio.gather(*weather_tasks),
-                asyncio.gather(*grid_tasks),
-            )
+            grids = await asyncio.gather(*grid_tasks)
         _TELEMETRY_CACHE = {
             h["id"]: {"weather": w, "grid": g}
             for h, w, g in zip(DATA_CENTER_HUBS, weathers, grids)
         }
         _TELEMETRY_TS = now
+        _TELEMETRY_IS_LIVE = is_live
 
     market = await fetch_live_gpu_market(RUNTIME_CONFIG.get("runpod_api_key", ""))
     live_h100 = None
@@ -294,6 +308,7 @@ async def evaluate_all_hubs() -> List[HubScore]:
             _TELEMETRY_CACHE[h["id"]]["weather"],
             _TELEMETRY_CACHE[h["id"]]["grid"],
             live_h100,
+            _TELEMETRY_IS_LIVE,
         )
         for h in DATA_CENTER_HUBS
     ]
