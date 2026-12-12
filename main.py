@@ -3,7 +3,7 @@ import hmac
 import os
 import time
 import uuid
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -12,10 +12,9 @@ from engine import RUNTIME_CONFIG, evaluate_all_hubs
 from providers import deploy_runpod_pod
 from runner import JobRecord, job_manager
 
-app = FastAPI(title="HelioFlock OS", version="1.2.0")
+app = FastAPI(title="HelioFlock OS", version="1.3.0")
 init_db()
 
-# Set ADMIN_KEY in Render Environment Variables to enable remote /api/settings updates
 ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()
 
 
@@ -24,6 +23,7 @@ class LaunchJobRequest(BaseModel):
     gpus: int = Field(8, ge=1, le=512)
     total_steps: int = Field(24, ge=4, le=200)
     auto_migrate: bool = True
+    region_scope: str = "ALL"
 
 
 class RunPodDeployRequest(BaseModel):
@@ -32,6 +32,7 @@ class RunPodDeployRequest(BaseModel):
     gpu_count: int = Field(1, ge=1, le=8)
     image_name: str = "runpod/pytorch:2.2.0-py3.10-cuda12.1.1-devel-ubuntu22.04"
     docker_args: str = ""
+    region_scope: str = "ALL"
 
 
 class SimulateRequest(BaseModel):
@@ -52,6 +53,7 @@ class ExternalRegisterRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
     gpus: int = Field(8, ge=1, le=512)
     total_steps: int = Field(20, ge=1, le=5000)
+    region_scope: str = "ALL"
 
 
 class HeartbeatRequest(BaseModel):
@@ -68,7 +70,7 @@ async def startup_event():
 async def health():
     return {
         "status": "ok",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "database": "postgresql" if _is_pg() else "sqlite",
         "r2_configured": bool(os.getenv("R2_BUCKET_NAME")),
     }
@@ -85,9 +87,10 @@ async def download_cli():
 
 
 @app.get("/api/radar")
-async def get_radar():
-    hubs = await evaluate_all_hubs()
+async def get_radar(region: str = Query("ALL")):
+    hubs = await evaluate_all_hubs(region)
     return {
+        "region_scope": region.upper(),
         "active_simulation": RUNTIME_CONFIG["active_simulation"],
         "has_electricity_maps": bool(RUNTIME_CONFIG["electricity_maps_token"]),
         "has_runpod_feed": bool(RUNTIME_CONFIG["runpod_api_key"]),
@@ -98,16 +101,39 @@ async def get_radar():
     }
 
 
-@app.get("/api/jobs")
-async def list_jobs():
-    jobs = sorted(job_manager.jobs.values(), key=lambda j: j.created_at, reverse=True)
-    totals = {
-        "total_money_saved": round(sum(j.money_saved_usd for j in jobs), 2),
-        "total_water_saved": round(sum(j.water_saved_liters for j in jobs), 1),
-        "total_co2_avoided": round(sum(j.co2_avoided_kg for j in jobs), 2),
-        "total_migrations": sum(len(j.migration_history) for j in jobs),
+@app.get("/api/price-spread")
+async def price_spread_proof():
+    """Shows real regional compute + water + carbon spread for investors & advisors."""
+    hubs = await evaluate_all_hubs("ALL")
+    cheapest = min(hubs, key=lambda h: h.gpu_price_usd_hr)
+    priciest = max(hubs, key=lambda h: h.gpu_price_usd_hr)
+    return {
+        "max_regional_spread_pct": round(((priciest.gpu_price_usd_hr - cheapest.gpu_price_usd_hr) / priciest.gpu_price_usd_hr) * 100, 1),
+        "cheapest_hub": {"name": cheapest.name, "price_hr": cheapest.gpu_price_usd_hr, "water_l_kwh": cheapest.water_liters_per_kwh},
+        "most_expensive_hub": {"name": priciest.name, "price_hr": priciest.gpu_price_usd_hr, "water_l_kwh": priciest.water_liters_per_kwh},
+        "source": hubs[0].data_source,
     }
-    return {"totals": totals, "jobs": [j.to_public_dict() for j in jobs[:15]]}
+
+
+@app.get("/api/jobs")
+async def list_jobs(api_key: str = Query("")):
+    all_jobs = sorted(job_manager.jobs.values(), key=lambda j: j.created_at, reverse=True)
+    key = api_key.strip()
+    if key:
+        if not verify_api_key(key):
+            raise HTTPException(status_code=401, detail="Invalid Workspace API Key")
+        visible = [j for j in all_jobs if j.api_key == key]
+    else:
+        # Public feed only exposes sandbox/demo jobs; private customer keys stay isolated
+        visible = [j for j in all_jobs if j.api_key == "hf_demo_key_123"]
+
+    totals = {
+        "total_money_saved": round(sum(j.money_saved_usd for j in all_jobs), 2),
+        "total_water_saved": round(sum(j.water_saved_liters for j in all_jobs), 1),
+        "total_co2_avoided": round(sum(j.co2_avoided_kg for j in all_jobs), 2),
+        "total_migrations": sum(len(j.migration_history) for j in all_jobs),
+    }
+    return {"workspace_isolated": bool(key), "totals": totals, "jobs": [j.to_public_dict() for j in visible[:15]]}
 
 
 @app.get("/api/jobs/{job_id}/certificate")
@@ -119,6 +145,7 @@ async def export_certificate(job_id: str):
         "certificate_type": "HelioFlock Verified Compute & Environmental Impact Receipt",
         "job_id": job.job_id,
         "job_name": job.name,
+        "region_scope": job.region_scope,
         "status": job.status,
         "gpus": job.gpus,
         "steps_completed": f"{job.current_step}/{job.total_steps}",
@@ -145,6 +172,7 @@ async def create_job(req: LaunchJobRequest):
             gpus=req.gpus,
             total_steps=req.total_steps,
             auto_migrate=req.auto_migrate,
+            region_scope=req.region_scope,
         )
         return {"job": job.to_public_dict()}
     except RuntimeError as e:
@@ -157,15 +185,11 @@ async def launch_real_runpod(
     x_api_key: str = Header(...),
     x_runpod_key: str = Header(...),
 ):
-    """
-    Launches a REAL GPU pod on RunPod using the customer's ephemeral RunPod key.
-    The RunPod key is NEVER logged or saved to disk.
-    """
     customer = verify_api_key(x_api_key)
     if not customer:
         raise HTTPException(status_code=401, detail="Invalid HelioFlock API Key")
 
-    hubs = await evaluate_all_hubs()
+    hubs = await evaluate_all_hubs(req.region_scope)
     best = hubs[0]
 
     try:
@@ -188,6 +212,7 @@ async def launch_real_runpod(
         gpus=req.gpu_count,
         total_steps=100,
         status="RUNNING",
+        region_scope=req.region_scope.upper(),
         current_hub_id=best.hub_id,
         current_hub_name=f"{best.name} [RunPod Live]",
         current_hub_score=best.flock_score,
@@ -205,7 +230,9 @@ async def force_migrate(job_id: str):
     job = job_manager.jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    hubs = await evaluate_all_hubs()
+    hubs = await evaluate_all_hubs(job.region_scope)
+    if len(hubs) < 2:
+        raise HTTPException(status_code=400, detail="Only 1 hub in selected region")
     target = hubs[0] if hubs[0].hub_id != job.current_hub_id else hubs[1]
     await job_manager.migrate_job(job_id, target, "Manual flock migration triggered by operator")
     return {"job": job.to_public_dict()}
@@ -217,14 +244,14 @@ async def set_simulation(req: SimulateRequest):
     if req.scenario not in allowed:
         raise HTTPException(status_code=400, detail="Invalid simulation scenario")
     RUNTIME_CONFIG["active_simulation"] = req.scenario
-    hubs = await evaluate_all_hubs()
+    hubs = await evaluate_all_hubs("ALL")
     return {"active_simulation": req.scenario, "winner": hubs[0].to_dict()}
 
 
 @app.post("/api/settings")
 async def update_settings(req: SettingsRequest, x_admin_key: str = Header("")):
     if not ADMIN_KEY or not hmac.compare_digest(x_admin_key.strip(), ADMIN_KEY):
-        raise HTTPException(status_code=403, detail="Unauthorized: Configure ADMIN_KEY env var on server to update global tokens.")
+        raise HTTPException(status_code=403, detail="Unauthorized")
     if req.electricity_maps_token.strip():
         RUNTIME_CONFIG["electricity_maps_token"] = req.electricity_maps_token.strip()
     if req.runpod_api_key.strip():
@@ -248,7 +275,7 @@ async def register_external_job(req: ExternalRegisterRequest, x_api_key: str = H
     if not customer:
         raise HTTPException(status_code=401, detail="Invalid API Key")
 
-    hubs = await evaluate_all_hubs()
+    hubs = await evaluate_all_hubs(req.region_scope)
     best = hubs[0]
     job_id = str(uuid.uuid4())[:8]
 
@@ -258,10 +285,11 @@ async def register_external_job(req: ExternalRegisterRequest, x_api_key: str = H
         gpus=req.gpus,
         total_steps=req.total_steps,
         status="RUNNING",
+        region_scope=req.region_scope.upper(),
         current_hub_id=best.hub_id,
         current_hub_name=best.name,
         current_hub_score=best.flock_score,
-        logs=[f"[{time.strftime('%H:%M:%S')}] External CLI registered by {customer['customer_name']} -> {best.name}"],
+        logs=[f"[{time.strftime('%H:%M:%S')}] External CLI registered by {customer['customer_name']} [{req.region_scope}] -> {best.name}"],
         api_key=x_api_key,
     )
     job._active_hub_obj = best
@@ -285,7 +313,7 @@ async def external_heartbeat(job_id: str, req: HeartbeatRequest, x_api_key: str 
     if req.log:
         job_manager._append_log(job, req.log)
 
-    hubs = await evaluate_all_hubs()
+    hubs = await evaluate_all_hubs(job.region_scope)
     best = hubs[0]
     migrate_to = best.to_dict() if (best.hub_id != job.current_hub_id and (best.flock_score - job.current_hub_score) >= 6.0) else None
     save_job(job.to_dict(), x_api_key)

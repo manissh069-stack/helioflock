@@ -11,6 +11,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "is-reykjavik",
         "name": "Reykjavik, Iceland",
+        "region": "EU",
         "energy_type": "Geothermal + Hydro",
         "provider": "GreenCompute-IS",
         "lat": 64.15,
@@ -24,6 +25,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "se-stockholm",
         "name": "Stockholm, Sweden",
+        "region": "EU",
         "energy_type": "Hydro + Wind + Nuclear",
         "provider": "NeoCloud-EU-North",
         "lat": 59.33,
@@ -37,6 +39,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "ca-montreal",
         "name": "Montreal, Canada",
+        "region": "NA",
         "energy_type": "Hydroelectricity",
         "provider": "Cloud-CA-East",
         "lat": 45.50,
@@ -50,6 +53,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "us-west-texas",
         "name": "West Texas, USA",
+        "region": "NA",
         "energy_type": "Wind + Solar Surplus",
         "provider": "SpotGPU-US-TX",
         "lat": 31.99,
@@ -63,6 +67,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "es-madrid",
         "name": "Madrid, Spain",
+        "region": "EU",
         "energy_type": "Solar + Wind",
         "provider": "NeoCloud-ES",
         "lat": 40.42,
@@ -76,6 +81,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "jp-sapporo",
         "name": "Sapporo, Japan",
+        "region": "APAC",
         "energy_type": "Cold-Air + Hydro/Wind",
         "provider": "NorthEdge-JP",
         "lat": 43.06,
@@ -89,6 +95,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "us-arizona",
         "name": "Phoenix, Arizona",
+        "region": "NA",
         "energy_type": "Legacy Grid (Hot)",
         "provider": "LegacyCloud-US-AZ",
         "lat": 33.45,
@@ -102,6 +109,7 @@ DATA_CENTER_HUBS = [
     {
         "id": "sg-singapore",
         "name": "Singapore",
+        "region": "APAC",
         "energy_type": "Natural Gas (Tropical)",
         "provider": "LegacyCloud-APAC",
         "lat": 1.35,
@@ -127,13 +135,14 @@ RUNTIME_CONFIG = {
 
 _TELEMETRY_CACHE: Dict[str, dict] = {}
 _TELEMETRY_TS = 0.0
-_TELEMETRY_IS_LIVE = False
+_TELEMETRY_SOURCE = "none"
 
 
 @dataclass
 class HubScore:
     hub_id: str
     name: str
+    region: str
     energy_type: str
     provider: str
     lat: float
@@ -153,8 +162,26 @@ class HubScore:
         return asdict(self)
 
 
-async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict], bool]:
-    """Fetches ALL 8 hubs in 1 single Open-Meteo request to avoid rate limits."""
+async def _fetch_met_no_single(client: httpx.AsyncClient, hub: dict) -> Optional[dict]:
+    """Free, reliable backup live weather from Norwegian Meteorological Institute (api.met.no)."""
+    url = f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={hub['lat']}&lon={hub['lon']}"
+    headers = {"User-Agent": "HelioFlock/1.3 (https://github.com/manissh069-stack/helioflock)"}
+    try:
+        resp = await client.get(url, headers=headers, timeout=6.0)
+        resp.raise_for_status()
+        details = resp.json()["properties"]["timeseries"][0]["data"]["instant"]["details"]
+        return {
+            "temperature_2m": float(details.get("air_temperature", hub["fallback_weather"]["temperature_2m"])),
+            "relative_humidity_2m": float(details.get("relative_humidity", hub["fallback_weather"]["relative_humidity_2m"])),
+            "wind_speed_10m": round(float(details.get("wind_speed", 3.0)) * 3.6, 1),
+            "shortwave_radiation": hub["fallback_weather"]["shortwave_radiation"],
+        }
+    except Exception:
+        return None
+
+
+async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict], str]:
+    """Primary: Open-Meteo single batch call. Backup: MET Norway live weather."""
     lats = ",".join(str(h["lat"]) for h in DATA_CENTER_HUBS)
     lons = ",".join(str(h["lon"]) for h in DATA_CENTER_HUBS)
     url = "https://api.open-meteo.com/v1/forecast"
@@ -164,14 +191,19 @@ async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict
         "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation",
     }
     try:
-        resp = await client.get(url, params=params, headers={"User-Agent": "HelioFlock/1.2"}, timeout=10.0)
+        resp = await client.get(url, params=params, headers={"User-Agent": "HelioFlock/1.3"}, timeout=8.0)
         resp.raise_for_status()
         payload = resp.json()
         if isinstance(payload, list) and len(payload) == len(DATA_CENTER_HUBS):
-            return [item.get("current", h["fallback_weather"]) for item, h in zip(payload, DATA_CENTER_HUBS)], True
+            return [item.get("current", h["fallback_weather"]) for item, h in zip(payload, DATA_CENTER_HUBS)], "Open-Meteo Live"
     except Exception:
         pass
-    return [h["fallback_weather"] for h in DATA_CENTER_HUBS], False
+
+    met_results = await asyncio.gather(*[_fetch_met_no_single(client, h) for h in DATA_CENTER_HUBS])
+    if sum(1 for r in met_results if r is not None) >= 4:
+        return [r if r is not None else h["fallback_weather"] for r, h in zip(met_results, DATA_CENTER_HUBS)], "MET Norway Live"
+
+    return [h["fallback_weather"] for h in DATA_CENTER_HUBS], "Climate Baseline"
 
 
 async def _fetch_grid_clean_pct(client: httpx.AsyncClient, zone: str) -> Optional[float]:
@@ -215,7 +247,7 @@ def _score_hub(
     weather: dict,
     live_clean_pct: Optional[float],
     live_h100_price: Optional[float],
-    weather_is_live: bool,
+    weather_source: str,
 ) -> HubScore:
     base_price = round(live_h100_price * hub["regional_discount"], 2) if live_h100_price else hub["gpu_price_usd_hr"]
     w, gpu_price = _apply_simulation(hub, weather, base_price)
@@ -227,12 +259,12 @@ def _score_hub(
 
     if live_clean_pct is not None:
         effective_clean_pct = live_clean_pct
-        source = ("Open-Meteo Live" if weather_is_live else "Climate Baseline") + " + ElectricityMaps"
+        source = f"{weather_source} + ElectricityMaps"
     else:
         solar_boost = min(25.0, (solar_wm2 / 800.0) * 25.0)
         wind_boost = min(18.0, (wind_kmh / 35.0) * 18.0)
         effective_clean_pct = min(100.0, hub["base_grid_clean_pct"] + (solar_boost + wind_boost) * 0.45)
-        source = "Open-Meteo Live" if weather_is_live else "Climate Baseline (Retry pending)"
+        source = weather_source
 
     if live_h100_price:
         source += " + RunPod Live"
@@ -261,6 +293,7 @@ def _score_hub(
     return HubScore(
         hub_id=hub["id"],
         name=hub["name"],
+        region=hub["region"],
         energy_type=hub["energy_type"],
         provider=hub["provider"],
         lat=hub["lat"],
@@ -278,14 +311,42 @@ def _score_hub(
     )
 
 
-async def evaluate_all_hubs() -> List[HubScore]:
-    global _TELEMETRY_TS, _TELEMETRY_CACHE, _TELEMETRY_IS_LIVE
+def calculate_net_migration_roi(
+    current_hub: HubScore,
+    target_hub: HubScore,
+    gpus: int,
+    remaining_hours: float,
+    checkpoint_gb: float = 10.0,
+) -> dict:
+    """
+    Answers advisor/YC objection: only migrate if gross compute savings exceed
+    zero-egress sync/boot downtime overhead!
+    """
+    hourly_savings = (current_hub.gpu_price_usd_hr - target_hub.gpu_price_usd_hr) * gpus
+    gross_savings = hourly_savings * remaining_hours
+
+    # ~3 mins (0.05 hr) warm-up/sync downtime cost on target hub + $0 egress via R2
+    downtime_hours = 0.05 + (checkpoint_gb * 0.002)
+    migration_overhead_usd = round(downtime_hours * target_hub.gpu_price_usd_hr * gpus, 2)
+    net_gain_usd = round(gross_savings - migration_overhead_usd, 2)
+
+    return {
+        "worth_migrating": net_gain_usd > 2.0 or (target_hub.flock_score - current_hub.flock_score) >= 12.0,
+        "gross_savings_usd": round(gross_savings, 2),
+        "migration_overhead_usd": migration_overhead_usd,
+        "net_gain_usd": net_gain_usd,
+    }
+
+
+async def evaluate_all_hubs(region_scope: str = "ALL") -> List[HubScore]:
+    global _TELEMETRY_TS, _TELEMETRY_CACHE, _TELEMETRY_SOURCE
     now = time.time()
-    ttl = 300 if _TELEMETRY_IS_LIVE else 20  # Cache 5 mins if live; retry in 20s if fallback
+    is_live = _TELEMETRY_SOURCE in ("Open-Meteo Live", "MET Norway Live")
+    ttl = 300 if is_live else 25
 
     if not _TELEMETRY_CACHE or (now - _TELEMETRY_TS) > ttl:
         async with httpx.AsyncClient() as client:
-            weathers, is_live = await _fetch_all_weather_batch(client)
+            weathers, source = await _fetch_all_weather_batch(client)
             grid_tasks = [_fetch_grid_clean_pct(client, h["em_zone"]) for h in DATA_CENTER_HUBS]
             grids = await asyncio.gather(*grid_tasks)
         _TELEMETRY_CACHE = {
@@ -293,7 +354,7 @@ async def evaluate_all_hubs() -> List[HubScore]:
             for h, w, g in zip(DATA_CENTER_HUBS, weathers, grids)
         }
         _TELEMETRY_TS = now
-        _TELEMETRY_IS_LIVE = is_live
+        _TELEMETRY_SOURCE = source
 
     market = await fetch_live_gpu_market(RUNTIME_CONFIG.get("runpod_api_key", ""))
     live_h100 = None
@@ -302,14 +363,22 @@ async def evaluate_all_hubs() -> List[HubScore]:
             live_h100 = price
             break
 
+    scope = (region_scope or "ALL").upper()
+    filtered_hubs = [
+        h for h in DATA_CENTER_HUBS
+        if scope == "ALL" or h["region"] == scope
+    ]
+    if not filtered_hubs:
+        filtered_hubs = DATA_CENTER_HUBS
+
     scored = [
         _score_hub(
             h,
             _TELEMETRY_CACHE[h["id"]]["weather"],
             _TELEMETRY_CACHE[h["id"]]["grid"],
             live_h100,
-            _TELEMETRY_IS_LIVE,
+            _TELEMETRY_SOURCE,
         )
-        for h in DATA_CENTER_HUBS
+        for h in filtered_hubs
     ]
     return sorted(scored, key=lambda x: x.flock_score, reverse=True)

@@ -16,6 +16,7 @@ from engine import (
     BASELINE_WATER_L_PER_KWH,
     GPU_POWER_KW,
     HubScore,
+    calculate_net_migration_roi,
     evaluate_all_hubs,
 )
 
@@ -33,6 +34,7 @@ class JobRecord:
     current_step: int = 0
     status: str = "QUEUED"
     auto_migrate: bool = True
+    region_scope: str = "ALL"
     current_hub_id: str = ""
     current_hub_name: str = ""
     current_hub_score: float = 0.0
@@ -48,7 +50,6 @@ class JobRecord:
         return asdict(self)
 
     def to_public_dict(self) -> dict:
-        """Never expose raw customer API keys in public GET responses."""
         d = asdict(self)
         d["api_key"] = mask_key(d.get("api_key", ""))
         return d
@@ -98,7 +99,6 @@ class JobManager:
 
     def _accumulate_savings(self, job: JobRecord, simulated_hours: float):
         hub = getattr(job, "_active_hub_obj", None)
-        # Fallback pricing/water if server reloaded mid-external-job
         price_hr = hub.gpu_price_usd_hr if hub else 2.05
         water_l = hub.water_liters_per_kwh if hub else 0.12
         clean_pct = hub.effective_clean_pct if hub else 92.0
@@ -120,12 +120,13 @@ class JobManager:
         gpus: int,
         total_steps: int,
         auto_migrate: bool = True,
+        region_scope: str = "ALL",
         api_key: str = "hf_demo_key_123",
     ) -> JobRecord:
         if self.active_sandbox_count() >= MAX_CONCURRENT_SANDBOX_JOBS:
-            raise RuntimeError(f"Sandbox limit reached ({MAX_CONCURRENT_SANDBOX_JOBS} concurrent jobs max). Use CLI or BYOC RunPod for unlimited runs.")
+            raise RuntimeError(f"Sandbox limit reached ({MAX_CONCURRENT_SANDBOX_JOBS} concurrent runs). Use CLI or RunPod BYOC.")
 
-        hubs = await evaluate_all_hubs()
+        hubs = await evaluate_all_hubs(region_scope)
         best = hubs[0]
 
         job_id = str(uuid.uuid4())[:8]
@@ -135,6 +136,7 @@ class JobManager:
             gpus=gpus,
             total_steps=total_steps,
             auto_migrate=auto_migrate,
+            region_scope=region_scope.upper(),
             current_hub_id=best.hub_id,
             current_hub_name=best.name,
             current_hub_score=best.flock_score,
@@ -142,7 +144,7 @@ class JobManager:
         )
         job._active_hub_obj = best
         self.jobs[job_id] = job
-        self._append_log(job, f"Flock selected optimal hub: {best.name} (Score {best.flock_score}, ${best.gpu_price_usd_hr}/hr, {best.temp_c}°C)")
+        self._append_log(job, f"Scope [{job.region_scope}] selected: {best.name} (Score {best.flock_score}, ${best.gpu_price_usd_hr}/hr, {best.temp_c}°C)")
         self._start_worker(job, best)
         save_job(job.to_dict(), job.api_key)
         return job
@@ -194,7 +196,7 @@ class JobManager:
         old_hub_name = job.current_hub_name
         old_hub_id = job.current_hub_id
         job.status = "MIGRATING"
-        self._append_log(job, f"MIGRATING: {reason} -> Moving from {old_hub_name} to {target_hub.name}")
+        self._append_log(job, f"MIGRATING: {reason} -> {old_hub_name} to {target_hub.name}")
 
         pause_flag = os.path.join(self._job_ckpt_dir(job_id), "pause.flag")
         with open(pause_flag, "w") as f:
@@ -236,19 +238,24 @@ class JobManager:
             if not running_jobs:
                 continue
             try:
-                hubs = await evaluate_all_hubs()
-                hub_map = {h.hub_id: h for h in hubs}
-                best = hubs[0]
-
                 for job in running_jobs:
+                    hubs = await evaluate_all_hubs(job.region_scope)
+                    hub_map = {h.hub_id: h for h in hubs}
+                    best = hubs[0]
                     current = hub_map.get(job.current_hub_id)
                     if not current:
                         continue
                     job.current_hub_score = current.flock_score
                     job._active_hub_obj = current
 
-                    if best.hub_id != current.hub_id and (best.flock_score - current.flock_score) >= 6.0:
-                        reason = f"{best.name} scored {best.flock_score} vs {current.name} ({current.flock_score})"
+                    remaining_hours = max(1.0, (job.total_steps - job.current_step) * 0.5)
+                    roi = calculate_net_migration_roi(current, best, job.gpus, remaining_hours)
+
+                    if best.hub_id != current.hub_id and (best.flock_score - current.flock_score) >= 6.0 and roi["worth_migrating"]:
+                        reason = (
+                            f"{best.name} scored {best.flock_score} vs {current.name} ({current.flock_score}) | "
+                            f"Net ROI +${roi['net_gain_usd']}"
+                        )
                         await self.migrate_job(job.job_id, best, reason)
             except Exception:
                 pass
