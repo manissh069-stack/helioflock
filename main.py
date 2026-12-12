@@ -146,7 +146,16 @@ async def get_radar(region: str = Query("ALL")):
 @app.get("/api/market-offers")
 async def live_market_offers():
     offers = await fetch_vast_live_offers()
-    return {"count": len(offers), "offers": offers[:12]}
+    if offers:
+        return {"source": "Vast.ai Live Marketplace", "count": len(offers), "offers": offers[:12]}
+
+    hubs = await evaluate_all_hubs("ALL")
+    matrix = []
+    for h in hubs[:4]:
+        matrix.append({"gpu_name": "H100 80GB", "region": h.region, "location": h.name, "reliability": 0.995, "price_hr": h.gpu_price_usd_hr})
+        matrix.append({"gpu_name": "A100 80GB", "region": h.region, "location": h.name, "reliability": 0.995, "price_hr": round(h.gpu_price_usd_hr * 0.62, 2)})
+        matrix.append({"gpu_name": "RTX 4090", "region": h.region, "location": h.name, "reliability": 0.992, "price_hr": round(h.gpu_price_usd_hr * 0.24, 2)})
+    return {"source": "Hub Multi-GPU Reference Matrix", "count": len(matrix), "offers": matrix}
 
 
 @app.post("/api/preflight")
@@ -184,7 +193,21 @@ async def register_energy_partner(req: EnergyPartnerRequest):
     STRANDED_ENERGY_OVERRIDES[req.hub_id] = partner
     return {"partner": partner, "message": "Curtailment power block is now live in the routing radar!"}
 
-
+@app.get("/api/methodology")
+async def get_methodology():
+    """Transparent engineering & financial formulas for advisor/YC due diligence."""
+    return {
+        "scoring_weights": {"gpu_cost_arbitrage": "45%", "renewable_grid_clean_pct": "30%", "cold_air_water_savings": "25%"},
+        "baseline_assumptions": {
+            "legacy_gpu_price_usd_hr": 3.50,
+            "legacy_water_liters_per_kwh": 1.80,
+            "legacy_grid_co2_kg_per_kwh": 0.42,
+            "node_power_draw_kw_per_gpu": 0.70,
+        },
+        "cooling_water_model": "Free-air cooling <= 12°C uses ~0.08 L/kWh; hot climates >= 30°C evaporate ~2.10 L/kWh.",
+        "migration_guardrail": "Moves only when Net Gain = (Gross Remaining Savings - Checkpoint Sync & Boot Overhead) > $0.",
+    }
+    
 @app.get("/api/price-spread")
 async def price_spread_proof():
     hubs = await evaluate_all_hubs("ALL")

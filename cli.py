@@ -1,25 +1,48 @@
 """
-HelioFlock Customer CLI
-Usage example:
-  python cli.py --server http://127.0.0.1:8000 --key hf_demo_key_123 run --name my-llm --gpus 8 --steps 12 -- python sample_train.py --checkpoint-dir ./workspaces/cli_test --total-steps 12
+HelioFlock Customer CLI v2.1
+Watches your real checkpoint folder, reports live telemetry, and handles migration signals.
+
+Usage:
+  python cli.py --server https://helioflock.onrender.com --key YOUR_KEY run --name my-llm --gpus 8 --steps 20 --checkpoint-dir ./checkpoints -- python train.py
 """
 import argparse
+import os
 import subprocess
 import sys
 import time
 import httpx
 
+from cloud_vault import sync_checkpoint
+
+
+def _latest_checkpoint_file(ckpt_dir: str) -> str:
+    if not ckpt_dir or not os.path.isdir(ckpt_dir):
+        return ""
+    candidates = []
+    for root, _, files in os.walk(ckpt_dir):
+        for f in files:
+            if f.endswith((".pt", ".pth", ".safetensors", ".bin", ".json")):
+                full = os.path.join(root, f)
+                candidates.append((os.path.getmtime(full), full))
+    if not candidates:
+        return ""
+    candidates.sort(reverse=True)
+    return candidates[0][1]
+
 
 def main():
-    parser = argparse.ArgumentParser(description="HelioFlock Customer Runner CLI")
-    parser.add_argument("--server", default="http://127.0.0.1:8000", help="HelioFlock Control Plane URL")
-    parser.add_argument("--key", required=True, help="Customer API Key (e.g. hf_demo_key_123)")
+    parser = argparse.ArgumentParser(description="HelioFlock Customer Runner CLI v2.1")
+    parser.add_argument("--server", default="https://helioflock.onrender.com", help="HelioFlock Control Plane URL")
+    parser.add_argument("--key", required=True, help="Customer API Key")
 
     sub = parser.add_subparsers(dest="cmd", required=True)
-    run_p = sub.add_parser("run", help="Route & monitor a training command")
+    run_p = sub.add_parser("run", help="Route, checkpoint-sync & monitor a training command")
     run_p.add_argument("--name", required=True)
     run_p.add_argument("--gpus", type=int, default=8)
     run_p.add_argument("--steps", type=int, default=20)
+    run_p.add_argument("--region", default="ALL", choices=["ALL", "EU", "NA", "APAC"])
+    run_p.add_argument("--checkpoint-dir", default="", help="Folder where model saves checkpoints")
+    run_p.add_argument("--auto-stop-on-migrate", action="store_true", help="Write pause.flag & stop worker when migration triggers")
     run_p.add_argument("command", nargs=argparse.REMAINDER)
 
     args = parser.parse_args()
@@ -28,49 +51,63 @@ def main():
         if cmd and cmd[0] == "--":
             cmd = cmd[1:]
         if not cmd:
-            print("Error: Provide a command after --, e.g. -- python my_train.py")
+            print("Error: Provide a command after --, e.g. -- python train.py")
             sys.exit(1)
 
         with httpx.Client(timeout=10.0) as client:
             res = client.post(
                 f"{args.server}/api/external/register",
                 headers={"X-API-Key": args.key},
-                json={"name": args.name, "gpus": args.gpus, "total_steps": args.steps},
+                json={"name": args.name, "gpus": args.gpus, "total_steps": args.steps, "region_scope": args.region},
             )
             res.raise_for_status()
             data = res.json()
             job_id = data["job"]["job_id"]
             hub = data["target_hub"]
 
-        print(f"[HelioFlock] Job #{job_id} routed to: {hub['name']} (${hub['gpu_price_usd_hr']}/hr | {hub['temp_c']}°C)")
+        print(f"[HelioFlock] Job #{job_id} [{args.region}] -> {hub['name']} (${hub['gpu_price_usd_hr']}/hr | {hub['temp_c']}°C)")
         proc = subprocess.Popen(cmd)
 
         step = 0
+        last_synced_mtime = 0.0
         while proc.poll() is None:
             time.sleep(3)
             step = min(args.steps, step + 1)
+            log_msg = f"External worker step {step}/{args.steps}"
+
+            latest = _latest_checkpoint_file(args.checkpoint_dir)
+            if latest:
+                mtime = os.path.getmtime(latest)
+                if mtime > last_synced_mtime:
+                    dest = sync_checkpoint(job_id, latest)
+                    last_synced_mtime = mtime
+                    log_msg = f"Step {step}/{args.steps} | Synced {os.path.basename(latest)} -> {dest}"
+
             try:
                 with httpx.Client(timeout=5.0) as client:
                     hb = client.post(
                         f"{args.server}/api/external/{job_id}/heartbeat",
                         headers={"X-API-Key": args.key},
-                        json={"current_step": step, "log": f"External worker heartbeat step {step}/{args.steps}"},
+                        json={"current_step": step, "log": log_msg},
                     ).json()
                     if hb.get("migrate_to"):
                         new_hub = hb["migrate_to"]
-                        print(
-                            f"[HelioFlock] MIGRATION ADVISORY -> Move checkpoint to "
-                            f"{new_hub['name']} (Score {new_hub['flock_score']})"
-                        )
+                        print(f"[HelioFlock] MIGRATION TRIGGERED -> {new_hub['name']} (Score {new_hub['flock_score']})")
+                        if args.auto_stop_on_migrate and args.checkpoint_dir:
+                            with open(os.path.join(args.checkpoint_dir, "pause.flag"), "w") as f:
+                                f.write("migrate")
+                            print("[HelioFlock] Wrote pause.flag for clean checkpoint exit.")
             except Exception:
                 pass
 
+        # Final checkpoint sync after exit
+        latest = _latest_checkpoint_file(args.checkpoint_dir)
+        if latest:
+            sync_checkpoint(job_id, latest)
+
         with httpx.Client(timeout=5.0) as client:
-            client.post(
-                f"{args.server}/api/external/{job_id}/complete",
-                headers={"X-API-Key": args.key},
-            )
-        print(f"[HelioFlock] Finished with exit code {proc.returncode}. View verified savings on dashboard.")
+            client.post(f"{args.server}/api/external/{job_id}/complete", headers={"X-API-Key": args.key})
+        print(f"[HelioFlock] Finished (exit {proc.returncode}). Receipt ready at {args.server}/api/jobs/{job_id}/certificate")
 
 
 if __name__ == "__main__":
