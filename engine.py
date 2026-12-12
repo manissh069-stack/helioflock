@@ -5,7 +5,7 @@ from dataclasses import dataclass, asdict
 from typing import Dict, List, Optional
 import httpx
 
-from providers import fetch_live_gpu_market
+from providers import fetch_live_gpu_market, fetch_uk_grid_carbon_gco2, fetch_vast_live_offers
 
 DATA_CENTER_HUBS = [
     {
@@ -20,6 +20,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 100.0,
         "gpu_price_usd_hr": 1.95,
         "regional_discount": 0.90,
+        "spot_risk_pct": 4.0,
         "fallback_weather": {"temperature_2m": 4.0, "relative_humidity_2m": 75.0, "wind_speed_10m": 22.0, "shortwave_radiation": 90.0},
     },
     {
@@ -34,7 +35,23 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 96.0,
         "gpu_price_usd_hr": 2.15,
         "regional_discount": 0.96,
+        "spot_risk_pct": 6.0,
         "fallback_weather": {"temperature_2m": 7.0, "relative_humidity_2m": 70.0, "wind_speed_10m": 16.0, "shortwave_radiation": 140.0},
+    },
+    {
+        "id": "uk-london",
+        "name": "London / North Sea, UK",
+        "region": "EU",
+        "energy_type": "Offshore Wind (Live Grid API)",
+        "provider": "UK-Grid-Compute",
+        "lat": 51.51,
+        "lon": -0.13,
+        "em_zone": "GB",
+        "base_grid_clean_pct": 74.0,
+        "gpu_price_usd_hr": 2.10,
+        "regional_discount": 0.94,
+        "spot_risk_pct": 8.0,
+        "fallback_weather": {"temperature_2m": 11.0, "relative_humidity_2m": 78.0, "wind_speed_10m": 21.0, "shortwave_radiation": 160.0},
     },
     {
         "id": "ca-montreal",
@@ -48,6 +65,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 99.0,
         "gpu_price_usd_hr": 2.35,
         "regional_discount": 1.00,
+        "spot_risk_pct": 5.0,
         "fallback_weather": {"temperature_2m": 9.0, "relative_humidity_2m": 62.0, "wind_speed_10m": 14.0, "shortwave_radiation": 210.0},
     },
     {
@@ -62,6 +80,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 58.0,
         "gpu_price_usd_hr": 1.75,
         "regional_discount": 0.85,
+        "spot_risk_pct": 14.0,
         "fallback_weather": {"temperature_2m": 22.0, "relative_humidity_2m": 32.0, "wind_speed_10m": 24.0, "shortwave_radiation": 620.0},
     },
     {
@@ -76,6 +95,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 68.0,
         "gpu_price_usd_hr": 2.05,
         "regional_discount": 0.92,
+        "spot_risk_pct": 11.0,
         "fallback_weather": {"temperature_2m": 19.0, "relative_humidity_2m": 45.0, "wind_speed_10m": 12.0, "shortwave_radiation": 520.0},
     },
     {
@@ -90,6 +110,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 62.0,
         "gpu_price_usd_hr": 2.25,
         "regional_discount": 0.98,
+        "spot_risk_pct": 9.0,
         "fallback_weather": {"temperature_2m": 8.0, "relative_humidity_2m": 66.0, "wind_speed_10m": 15.0, "shortwave_radiation": 180.0},
     },
     {
@@ -104,6 +125,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 38.0,
         "gpu_price_usd_hr": 3.49,
         "regional_discount": 1.35,
+        "spot_risk_pct": 12.0,
         "fallback_weather": {"temperature_2m": 34.0, "relative_humidity_2m": 18.0, "wind_speed_10m": 9.0, "shortwave_radiation": 750.0},
     },
     {
@@ -118,6 +140,7 @@ DATA_CENTER_HUBS = [
         "base_grid_clean_pct": 18.0,
         "gpu_price_usd_hr": 3.30,
         "regional_discount": 1.28,
+        "spot_risk_pct": 10.0,
         "fallback_weather": {"temperature_2m": 31.0, "relative_humidity_2m": 82.0, "wind_speed_10m": 8.0, "shortwave_radiation": 480.0},
     },
 ]
@@ -132,6 +155,9 @@ RUNTIME_CONFIG = {
     "runpod_api_key": os.getenv("RUNPOD_API_KEY", ""),
     "active_simulation": "none",
 }
+
+# Dynamic behind-the-meter Stranded-Energy Partner blocks (can also be populated from DB!)
+STRANDED_ENERGY_OVERRIDES: Dict[str, dict] = {}
 
 _TELEMETRY_CACHE: Dict[str, dict] = {}
 _TELEMETRY_TS = 0.0
@@ -154,6 +180,7 @@ class HubScore:
     effective_clean_pct: float
     water_liters_per_kwh: float
     gpu_price_usd_hr: float
+    spot_risk_pct: float
     flock_score: float
     decision: str
     data_source: str
@@ -163,9 +190,8 @@ class HubScore:
 
 
 async def _fetch_met_no_single(client: httpx.AsyncClient, hub: dict) -> Optional[dict]:
-    """Free, reliable backup live weather from Norwegian Meteorological Institute (api.met.no)."""
     url = f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={hub['lat']}&lon={hub['lon']}"
-    headers = {"User-Agent": "HelioFlock/1.3 (https://github.com/manissh069-stack/helioflock)"}
+    headers = {"User-Agent": "HelioFlock/2.0 (https://github.com/manissh069-stack/helioflock)"}
     try:
         resp = await client.get(url, headers=headers, timeout=6.0)
         resp.raise_for_status()
@@ -181,7 +207,6 @@ async def _fetch_met_no_single(client: httpx.AsyncClient, hub: dict) -> Optional
 
 
 async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict], str]:
-    """Primary: Open-Meteo single batch call. Backup: MET Norway live weather."""
     lats = ",".join(str(h["lat"]) for h in DATA_CENTER_HUBS)
     lons = ",".join(str(h["lon"]) for h in DATA_CENTER_HUBS)
     url = "https://api.open-meteo.com/v1/forecast"
@@ -191,7 +216,7 @@ async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict
         "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation",
     }
     try:
-        resp = await client.get(url, params=params, headers={"User-Agent": "HelioFlock/1.3"}, timeout=8.0)
+        resp = await client.get(url, params=params, headers={"User-Agent": "HelioFlock/2.0"}, timeout=8.0)
         resp.raise_for_status()
         payload = resp.json()
         if isinstance(payload, list) and len(payload) == len(DATA_CENTER_HUBS):
@@ -206,18 +231,24 @@ async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict
     return [h["fallback_weather"] for h in DATA_CENTER_HUBS], "Climate Baseline"
 
 
-async def _fetch_grid_clean_pct(client: httpx.AsyncClient, zone: str) -> Optional[float]:
+async def _fetch_grid_clean_pct(client: httpx.AsyncClient, hub: dict) -> tuple[Optional[float], Optional[str]]:
+    if hub["id"] == "uk-london":
+        gco2 = await fetch_uk_grid_carbon_gco2()
+        if gco2 is not None:
+            clean_pct = round(max(5.0, min(100.0, 100.0 - (gco2 / 4.5))), 1)
+            return clean_pct, "UK National Grid API"
+
     token = RUNTIME_CONFIG.get("electricity_maps_token", "").strip()
     if not token:
-        return None
+        return None, None
     try:
-        url = f"https://api.electricitymap.org/v3/power-breakdown/latest?zone={zone}"
+        url = f"https://api.electricitymap.org/v3/power-breakdown/latest?zone={hub['em_zone']}"
         resp = await client.get(url, headers={"auth-token": token}, timeout=5.0)
         resp.raise_for_status()
         pct = resp.json().get("renewablePercentage")
-        return float(pct) if pct is not None else None
+        return (float(pct), "ElectricityMaps") if pct is not None else (None, None)
     except Exception:
-        return None
+        return None, None
 
 
 def _apply_simulation(hub: dict, weather: dict, base_price: float) -> tuple[dict, float]:
@@ -246,10 +277,25 @@ def _score_hub(
     hub: dict,
     weather: dict,
     live_clean_pct: Optional[float],
+    grid_source: Optional[str],
     live_h100_price: Optional[float],
+    vast_region_price: Optional[float],
     weather_source: str,
 ) -> HubScore:
-    base_price = round(live_h100_price * hub["regional_discount"], 2) if live_h100_price else hub["gpu_price_usd_hr"]
+    partner_override = STRANDED_ENERGY_OVERRIDES.get(hub["id"])
+    if partner_override:
+        base_price = float(partner_override["discounted_gpu_price_hr"])
+        price_src = f"Stranded Energy ({partner_override['partner_name']})"
+    elif live_h100_price:
+        base_price = round(live_h100_price * hub["regional_discount"], 2)
+        price_src = "RunPod Live"
+    elif vast_region_price:
+        base_price = vast_region_price
+        price_src = "Vast.ai Live Spot"
+    else:
+        base_price = hub["gpu_price_usd_hr"]
+        price_src = None
+
     w, gpu_price = _apply_simulation(hub, weather, base_price)
 
     temp_c = float(w.get("temperature_2m", 15.0))
@@ -259,15 +305,17 @@ def _score_hub(
 
     if live_clean_pct is not None:
         effective_clean_pct = live_clean_pct
-        source = f"{weather_source} + ElectricityMaps"
     else:
         solar_boost = min(25.0, (solar_wm2 / 800.0) * 25.0)
         wind_boost = min(18.0, (wind_kmh / 35.0) * 18.0)
         effective_clean_pct = min(100.0, hub["base_grid_clean_pct"] + (solar_boost + wind_boost) * 0.45)
-        source = weather_source
 
-    if live_h100_price:
-        source += " + RunPod Live"
+    sources = [weather_source]
+    if grid_source:
+        sources.append(grid_source)
+    if price_src:
+        sources.append(price_src)
+    source = " + ".join(sources)
 
     if temp_c <= 12.0:
         water_l_per_kwh = 0.08
@@ -280,8 +328,9 @@ def _score_hub(
     clean_score = (effective_clean_pct / 100.0) * 30.0
     water_score = max(0.0, (2.2 - water_l_per_kwh) / 2.2) * 25.0
     heat_penalty = 18.0 if temp_c > 33.0 else 0.0
+    preemption_penalty = hub["spot_risk_pct"] * 0.25
 
-    total_score = round(max(0.0, min(100.0, cost_score + clean_score + water_score - heat_penalty)), 1)
+    total_score = round(max(0.0, min(100.0, cost_score + clean_score + water_score - heat_penalty - preemption_penalty)), 1)
 
     if total_score >= 74:
         decision = "OPTIMAL FLOCK TARGET"
@@ -305,6 +354,7 @@ def _score_hub(
         effective_clean_pct=round(effective_clean_pct, 1),
         water_liters_per_kwh=round(water_l_per_kwh, 2),
         gpu_price_usd_hr=round(gpu_price, 2),
+        spot_risk_pct=hub["spot_risk_pct"],
         flock_score=total_score,
         decision=decision,
         data_source=source,
@@ -318,23 +368,63 @@ def calculate_net_migration_roi(
     remaining_hours: float,
     checkpoint_gb: float = 10.0,
 ) -> dict:
-    """
-    Answers advisor/YC objection: only migrate if gross compute savings exceed
-    zero-egress sync/boot downtime overhead!
-    """
     hourly_savings = (current_hub.gpu_price_usd_hr - target_hub.gpu_price_usd_hr) * gpus
     gross_savings = hourly_savings * remaining_hours
-
-    # ~3 mins (0.05 hr) warm-up/sync downtime cost on target hub + $0 egress via R2
     downtime_hours = 0.05 + (checkpoint_gb * 0.002)
     migration_overhead_usd = round(downtime_hours * target_hub.gpu_price_usd_hr * gpus, 2)
     net_gain_usd = round(gross_savings - migration_overhead_usd, 2)
-
     return {
         "worth_migrating": net_gain_usd > 2.0 or (target_hub.flock_score - current_hub.flock_score) >= 12.0,
         "gross_savings_usd": round(gross_savings, 2),
         "migration_overhead_usd": migration_overhead_usd,
         "net_gain_usd": net_gain_usd,
+    }
+
+
+def evaluate_data_gravity_preflight(
+    workload_type: str,
+    dataset_gb: float,
+    checkpoint_gb: float,
+    source_cloud: str,
+    gpus: int,
+    hours: float,
+) -> dict:
+    """
+    Solves Weakness #2 honestly: checks if AWS/GCP egress fees or massive datasets
+    would destroy migration ROI before the job ever launches.
+    """
+    egress_rate = 0.09 if source_cloud.lower() in ("aws", "gcp", "azure") else 0.0
+    estimated_egress_cost = round(dataset_gb * egress_rate, 2)
+    # Estimate gross savings (~$1.40/hr per GPU vs legacy cloud)
+    estimated_gross_savings = round(gpus * hours * 1.40, 2)
+    net_benefit = round(estimated_gross_savings - estimated_egress_cost, 2)
+
+    low_data_workloads = {"lora_finetune", "batch_inference", "rlhf", "3d_render", "synthetic_data"}
+    is_optimal_type = workload_type in low_data_workloads
+
+    if estimated_egress_cost > estimated_gross_savings * 0.4 or dataset_gb > 500:
+        verdict = "WARNING: HIGH DATA GRAVITY"
+        advice = (
+            f"Moving {dataset_gb} GB out of {source_cloud.upper()} costs ~${estimated_egress_cost} in egress fees. "
+            "Sync dataset once to Cloudflare R2 ($0 egress) or keep job pinned in-cloud."
+        )
+        safe = False
+    elif not is_optimal_type and dataset_gb > 150:
+        verdict = "CAUTION: PIN REGION OR USE R2"
+        advice = "Full pre-training on large static datasets should stay pinned near data storage."
+        safe = False
+    else:
+        verdict = "MIGRATE-SAFE (OPTIMAL FIT)"
+        advice = f"Ideal compute-heavy workload. Net estimated savings after transfer: +${net_benefit}."
+        safe = True
+
+    return {
+        "safe_to_migrate": safe,
+        "verdict": verdict,
+        "advice": advice,
+        "estimated_egress_cost_usd": estimated_egress_cost,
+        "estimated_gross_savings_usd": estimated_gross_savings,
+        "net_benefit_usd": net_benefit,
     }
 
 
@@ -347,36 +437,40 @@ async def evaluate_all_hubs(region_scope: str = "ALL") -> List[HubScore]:
     if not _TELEMETRY_CACHE or (now - _TELEMETRY_TS) > ttl:
         async with httpx.AsyncClient() as client:
             weathers, source = await _fetch_all_weather_batch(client)
-            grid_tasks = [_fetch_grid_clean_pct(client, h["em_zone"]) for h in DATA_CENTER_HUBS]
+            grid_tasks = [_fetch_grid_clean_pct(client, h) for h in DATA_CENTER_HUBS]
             grids = await asyncio.gather(*grid_tasks)
         _TELEMETRY_CACHE = {
-            h["id"]: {"weather": w, "grid": g}
+            h["id"]: {"weather": w, "grid": g[0], "grid_src": g[1]}
             for h, w, g in zip(DATA_CENTER_HUBS, weathers, grids)
         }
         _TELEMETRY_TS = now
         _TELEMETRY_SOURCE = source
 
-    market = await fetch_live_gpu_market(RUNTIME_CONFIG.get("runpod_api_key", ""))
-    live_h100 = None
-    for gpu_name, price in market.items():
-        if "H100" in gpu_name:
-            live_h100 = price
-            break
+    market, vast_offers = await asyncio.gather(
+        fetch_live_gpu_market(RUNTIME_CONFIG.get("runpod_api_key", "")),
+        fetch_vast_live_offers(),
+    )
+
+    live_h100 = next((p for n, p in market.items() if "H100" in n), None)
+
+    vast_by_region: Dict[str, float] = {}
+    for o in vast_offers:
+        if "H100" in o["gpu_name"]:
+            r = o["region"]
+            if r not in vast_by_region or o["price_hr"] < vast_by_region[r]:
+                vast_by_region[r] = o["price_hr"]
 
     scope = (region_scope or "ALL").upper()
-    filtered_hubs = [
-        h for h in DATA_CENTER_HUBS
-        if scope == "ALL" or h["region"] == scope
-    ]
-    if not filtered_hubs:
-        filtered_hubs = DATA_CENTER_HUBS
+    filtered_hubs = [h for h in DATA_CENTER_HUBS if scope == "ALL" or h["region"] == scope] or DATA_CENTER_HUBS
 
     scored = [
         _score_hub(
             h,
             _TELEMETRY_CACHE[h["id"]]["weather"],
             _TELEMETRY_CACHE[h["id"]]["grid"],
+            _TELEMETRY_CACHE[h["id"]]["grid_src"],
             live_h100,
+            vast_by_region.get(h["region"]),
             _TELEMETRY_SOURCE,
         )
         for h in filtered_hubs

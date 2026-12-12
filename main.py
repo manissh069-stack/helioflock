@@ -7,13 +7,32 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from db import _is_pg, create_customer_key, get_billing_ledger, init_db, save_job, verify_api_key
-from engine import RUNTIME_CONFIG, evaluate_all_hubs
-from providers import deploy_runpod_pod
+from db import (
+    _is_pg,
+    create_customer_key,
+    get_billing_ledger,
+    init_db,
+    load_energy_partners,
+    save_energy_partner,
+    save_job,
+    verify_api_key,
+)
+from engine import (
+    DATA_CENTER_HUBS,
+    RUNTIME_CONFIG,
+    STRANDED_ENERGY_OVERRIDES,
+    evaluate_all_hubs,
+    evaluate_data_gravity_preflight,
+)
+from providers import deploy_runpod_pod, fetch_vast_live_offers, terminate_runpod_pod
 from runner import JobRecord, job_manager
 
-app = FastAPI(title="HelioFlock OS", version="1.3.0")
+app = FastAPI(title="HelioFlock OS", version="2.0.0")
 init_db()
+
+# Rehydrate Stranded-Energy Partners from Postgres/SQLite on startup
+for p in load_energy_partners():
+    STRANDED_ENERGY_OVERRIDES[p["hub_id"]] = p
 
 ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()
 
@@ -26,6 +45,23 @@ class LaunchJobRequest(BaseModel):
     region_scope: str = "ALL"
 
 
+class PreflightRequest(BaseModel):
+    workload_type: str = "lora_finetune"
+    dataset_gb: float = Field(25.0, ge=0.0, le=100000.0)
+    checkpoint_gb: float = Field(10.0, ge=0.1, le=5000.0)
+    source_cloud: str = "r2"
+    gpus: int = Field(8, ge=1, le=512)
+    hours: float = Field(24.0, ge=1.0, le=720.0)
+
+
+class EnergyPartnerRequest(BaseModel):
+    partner_name: str = Field(..., min_length=2, max_length=60)
+    hub_id: str
+    megawatts_available: float = Field(..., gt=0.1, le=1000.0)
+    power_cost_kwh: float = Field(..., ge=0.0, le=0.50)
+    discounted_gpu_price_hr: float = Field(..., ge=0.20, le=4.00)
+
+
 class RunPodDeployRequest(BaseModel):
     name: str = Field("helioflock-pod", min_length=1, max_length=50)
     gpu_type_id: str = "NVIDIA GeForce RTX 4090"
@@ -33,6 +69,11 @@ class RunPodDeployRequest(BaseModel):
     image_name: str = "runpod/pytorch:2.2.0-py3.10-cuda12.1.1-devel-ubuntu22.04"
     docker_args: str = ""
     region_scope: str = "ALL"
+
+
+class RunPodMigrateRequest(BaseModel):
+    gpu_type_id: str = "NVIDIA GeForce RTX 4090"
+    gpu_count: int = Field(1, ge=1, le=8)
 
 
 class SimulateRequest(BaseModel):
@@ -70,9 +111,10 @@ async def startup_event():
 async def health():
     return {
         "status": "ok",
-        "version": "1.3.0",
+        "version": "2.0.0",
         "database": "postgresql" if _is_pg() else "sqlite",
         "r2_configured": bool(os.getenv("R2_BUCKET_NAME")),
+        "energy_partners_count": len(STRANDED_ENERGY_OVERRIDES),
     }
 
 
@@ -101,9 +143,50 @@ async def get_radar(region: str = Query("ALL")):
     }
 
 
+@app.get("/api/market-offers")
+async def live_market_offers():
+    offers = await fetch_vast_live_offers()
+    return {"count": len(offers), "offers": offers[:12]}
+
+
+@app.post("/api/preflight")
+async def run_preflight(req: PreflightRequest):
+    return evaluate_data_gravity_preflight(
+        workload_type=req.workload_type,
+        dataset_gb=req.dataset_gb,
+        checkpoint_gb=req.checkpoint_gb,
+        source_cloud=req.source_cloud,
+        gpus=req.gpus,
+        hours=req.hours,
+    )
+
+
+@app.get("/api/energy-partners")
+async def list_energy_partners():
+    return {"partners": load_energy_partners()}
+
+
+@app.post("/api/energy-partners")
+async def register_energy_partner(req: EnergyPartnerRequest):
+    valid_hubs = {h["id"] for h in DATA_CENTER_HUBS}
+    if req.hub_id not in valid_hubs:
+        raise HTTPException(status_code=400, detail="Invalid hub_id")
+    partner = {
+        "partner_id": str(uuid.uuid4())[:8],
+        "partner_name": req.partner_name.strip(),
+        "hub_id": req.hub_id,
+        "megawatts_available": req.megawatts_available,
+        "power_cost_kwh": req.power_cost_kwh,
+        "discounted_gpu_price_hr": req.discounted_gpu_price_hr,
+        "created_at": time.time(),
+    }
+    save_energy_partner(partner)
+    STRANDED_ENERGY_OVERRIDES[req.hub_id] = partner
+    return {"partner": partner, "message": "Curtailment power block is now live in the routing radar!"}
+
+
 @app.get("/api/price-spread")
 async def price_spread_proof():
-    """Shows real regional compute + water + carbon spread for investors & advisors."""
     hubs = await evaluate_all_hubs("ALL")
     cheapest = min(hubs, key=lambda h: h.gpu_price_usd_hr)
     priciest = max(hubs, key=lambda h: h.gpu_price_usd_hr)
@@ -116,24 +199,29 @@ async def price_spread_proof():
 
 
 @app.get("/api/jobs")
-async def list_jobs(api_key: str = Query("")):
+async def list_jobs(api_key: str = Query(""), mode: str = Query("all")):
     all_jobs = sorted(job_manager.jobs.values(), key=lambda j: j.created_at, reverse=True)
+    if mode == "pilots":
+        scoped_all = [j for j in all_jobs if not j.is_sandbox]
+    else:
+        scoped_all = all_jobs
+
     key = api_key.strip()
     if key:
         if not verify_api_key(key):
             raise HTTPException(status_code=401, detail="Invalid Workspace API Key")
-        visible = [j for j in all_jobs if j.api_key == key]
+        visible = [j for j in scoped_all if j.api_key == key]
     else:
-        # Public feed only exposes sandbox/demo jobs; private customer keys stay isolated
-        visible = [j for j in all_jobs if j.api_key == "hf_demo_key_123"]
+        visible = [j for j in scoped_all if j.api_key == "hf_demo_key_123" or not j.is_sandbox]
 
     totals = {
-        "total_money_saved": round(sum(j.money_saved_usd for j in all_jobs), 2),
-        "total_water_saved": round(sum(j.water_saved_liters for j in all_jobs), 1),
-        "total_co2_avoided": round(sum(j.co2_avoided_kg for j in all_jobs), 2),
-        "total_migrations": sum(len(j.migration_history) for j in all_jobs),
+        "total_money_saved": round(sum(j.money_saved_usd for j in scoped_all), 2),
+        "total_water_saved": round(sum(j.water_saved_liters for j in scoped_all), 1),
+        "total_co2_avoided": round(sum(j.co2_avoided_kg for j in scoped_all), 2),
+        "total_migrations": sum(len(j.migration_history) for j in scoped_all),
+        "real_pilot_count": sum(1 for j in all_jobs if not j.is_sandbox),
     }
-    return {"workspace_isolated": bool(key), "totals": totals, "jobs": [j.to_public_dict() for j in visible[:15]]}
+    return {"workspace_isolated": bool(key), "mode": mode, "totals": totals, "jobs": [j.to_public_dict() for j in visible[:15]]}
 
 
 @app.get("/api/jobs/{job_id}/certificate")
@@ -145,6 +233,7 @@ async def export_certificate(job_id: str):
         "certificate_type": "HelioFlock Verified Compute & Environmental Impact Receipt",
         "job_id": job.job_id,
         "job_name": job.name,
+        "is_real_external_pilot": not job.is_sandbox,
         "region_scope": job.region_scope,
         "status": job.status,
         "gpus": job.gpus,
@@ -200,7 +289,11 @@ async def launch_real_runpod(
             gpu_count=req.gpu_count,
             image_name=req.image_name,
             docker_args=req.docker_args,
-            env_vars={"HELIOFLOCK_TARGET_HUB": best.hub_id, "HELIOFLOCK_CLEAN_PCT": best.effective_clean_pct},
+            env_vars={
+                "HELIOFLOCK_TARGET_HUB": best.hub_id,
+                "HELIOFLOCK_CLEAN_PCT": best.effective_clean_pct,
+                "R2_BUCKET_NAME": os.getenv("R2_BUCKET_NAME", ""),
+            },
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"RunPod deployment failed: {e}")
@@ -213,6 +306,8 @@ async def launch_real_runpod(
         total_steps=100,
         status="RUNNING",
         region_scope=req.region_scope.upper(),
+        is_sandbox=False,
+        runpod_pod_id=pod["id"],
         current_hub_id=best.hub_id,
         current_hub_name=f"{best.name} [RunPod Live]",
         current_hub_score=best.flock_score,
@@ -223,6 +318,52 @@ async def launch_real_runpod(
     job_manager.jobs[job_id] = job
     save_job(job.to_dict(), x_api_key)
     return {"pod": pod, "target_hub": best.to_dict(), "job": job.to_public_dict()}
+
+
+@app.post("/api/cloud/{job_id}/migrate-runpod")
+async def migrate_real_runpod_pod(
+    job_id: str,
+    req: RunPodMigrateRequest,
+    x_api_key: str = Header(...),
+    x_runpod_key: str = Header(...),
+):
+    """Terminates the old RunPod pod and spins up a replacement pod in the winning clean hub."""
+    if not verify_api_key(x_api_key):
+        raise HTTPException(status_code=401, detail="Invalid HelioFlock API Key")
+    job = job_manager.jobs.get(job_id)
+    if not job or job.is_sandbox:
+        raise HTTPException(status_code=404, detail="Real RunPod job not found")
+
+    hubs = await evaluate_all_hubs(job.region_scope)
+    target = hubs[0] if hubs[0].hub_id != job.current_hub_id else hubs[1]
+
+    if job.runpod_pod_id:
+        await terminate_runpod_pod(x_runpod_key, job.runpod_pod_id)
+
+    new_pod = await deploy_runpod_pod(
+        customer_runpod_key=x_runpod_key,
+        pod_name=f"{job.name[:25]}-mig",
+        gpu_type_id=req.gpu_type_id,
+        gpu_count=req.gpu_count,
+        env_vars={"HELIOFLOCK_TARGET_HUB": target.hub_id, "HELIOFLOCK_RESUME_STEP": job.current_step},
+    )
+    old_hub = job.current_hub_name
+    job.migration_history.append({
+        "timestamp": time.strftime("%H:%M:%S"),
+        "from_hub_id": job.current_hub_id,
+        "from_hub": old_hub,
+        "to_hub_id": target.hub_id,
+        "to_hub": f"{target.name} [RunPod:{new_pod['id']}]",
+        "step": job.current_step,
+        "reason": "Cloud pod terminated & re-launched in cleaner/cheaper hub",
+    })
+    job.runpod_pod_id = new_pod["id"]
+    job.current_hub_id = target.hub_id
+    job.current_hub_name = f"{target.name} [RunPod Live]"
+    job._active_hub_obj = target
+    job_manager._append_log(job, f"Terminated old pod & deployed new pod {new_pod['id']} in {target.name}")
+    save_job(job.to_dict(), x_api_key)
+    return {"new_pod": new_pod, "job": job.to_public_dict()}
 
 
 @app.post("/api/jobs/{job_id}/migrate")
@@ -265,8 +406,8 @@ async def create_key(req: CreateKeyRequest):
 
 
 @app.get("/api/ledger")
-async def billing_ledger():
-    return {"customers": get_billing_ledger()}
+async def billing_ledger(mode: str = Query("all")):
+    return {"mode": mode, "customers": get_billing_ledger(pilots_only=(mode == "pilots"))}
 
 
 @app.post("/api/external/register")
@@ -286,10 +427,11 @@ async def register_external_job(req: ExternalRegisterRequest, x_api_key: str = H
         total_steps=req.total_steps,
         status="RUNNING",
         region_scope=req.region_scope.upper(),
+        is_sandbox=False,
         current_hub_id=best.hub_id,
         current_hub_name=best.name,
         current_hub_score=best.flock_score,
-        logs=[f"[{time.strftime('%H:%M:%S')}] External CLI registered by {customer['customer_name']} [{req.region_scope}] -> {best.name}"],
+        logs=[f"[{time.strftime('%H:%M:%S')}] REAL PILOT registered by {customer['customer_name']} [{req.region_scope}] -> {best.name}"],
         api_key=x_api_key,
     )
     job._active_hub_obj = best
@@ -331,6 +473,6 @@ async def external_complete(job_id: str, x_api_key: str = Header(...)):
             job.current_step = job.total_steps
             job_manager._accumulate_savings(job, remaining * 0.5)
         job.status = "COMPLETED"
-        job_manager._append_log(job, f"External job completed ({job.total_steps}/{job.total_steps} steps).")
+        job_manager._append_log(job, f"Real pilot job completed ({job.total_steps}/{job.total_steps} steps).")
         save_job(job.to_dict(), x_api_key)
     return {"ok": True}

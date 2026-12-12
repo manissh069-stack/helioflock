@@ -1,20 +1,82 @@
 import os
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 import httpx
 
-# 5-minute in-memory cache for live GPU prices
-_PRICE_CACHE = {"ts": 0.0, "prices": {}}
+_RUNPOD_CACHE = {"ts": 0.0, "prices": {}}
+_VAST_CACHE = {"ts": 0.0, "offers": []}
+
+
+async def fetch_uk_grid_carbon_gco2() -> Optional[float]:
+    """
+    100% free, zero-API-key official UK National Grid Carbon Intensity API.
+    Gives real live grid gCO2/kWh for London/UK hub 24/7!
+    """
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get("https://api.carbonintensity.org.uk/intensity", timeout=5.0)
+            resp.raise_for_status()
+            item = resp.json()["data"][0]["intensity"]
+            val = item.get("actual") or item.get("forecast")
+            return float(val) if val is not None else None
+    except Exception:
+        return None
+
+
+async def fetch_vast_live_offers() -> List[dict]:
+    """
+    Queries Vast.ai public marketplace offers (no API key needed) and caches 5 mins.
+    Maps live RTX 4090 / A100 / H100 regional pricing to EU / NA / APAC.
+    """
+    now = time.time()
+    if _VAST_CACHE["offers"] and (now - _VAST_CACHE["ts"]) < 300:
+        return _VAST_CACHE["offers"]
+
+    url = "https://console.vast.ai/api/v0/bundles/"
+    payload = {
+        "q": {
+            "rentable": {"eq": True},
+            "gpu_name": {"in": ["H100 SXM", "H100 PCIe", "A100 SXM4", "A100 PCIE", "RTX 4090"]},
+            "reliability2": {"gte": 0.95},
+            "limit": 40,
+            "order": [["dph_total", "asc"]],
+        }
+    }
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(url, json=payload, headers={"User-Agent": "HelioFlock/2.0"}, timeout=6.0)
+            resp.raise_for_status()
+            offers = resp.json().get("offers", [])
+            cleaned = []
+            for o in offers:
+                loc = str(o.get("geolocation", "")).upper()
+                region = "NA"
+                if any(c in loc for c in ("SE", "NO", "IS", "FI", "DE", "FR", "GB", "UK", "ES", "NL", "PL", "CH", "EU")):
+                    region = "EU"
+                elif any(c in loc for c in ("JP", "SG", "KR", "TW", "AU", "IN", "CN", "HK")):
+                    region = "APAC"
+                dph = float(o.get("dph_total", 0))
+                if dph > 0:
+                    cleaned.append({
+                        "provider": "Vast.ai",
+                        "gpu_name": o.get("gpu_name", "GPU"),
+                        "price_hr": round(dph, 2),
+                        "region": region,
+                        "location": o.get("geolocation", "Unknown"),
+                        "reliability": round(float(o.get("reliability2", 0.97)), 3),
+                    })
+            if cleaned:
+                _VAST_CACHE["ts"] = now
+                _VAST_CACHE["offers"] = cleaned
+            return cleaned
+    except Exception:
+        return []
 
 
 async def fetch_live_gpu_market(runpod_key: str = "") -> Dict[str, float]:
-    """
-    Fetches live GPU pricing from RunPod GraphQL if an API key is configured
-    (caches for 5 mins). Falls back cleanly to regional market benchmarks if unavailable.
-    """
     now = time.time()
-    if _PRICE_CACHE["prices"] and (now - _PRICE_CACHE["ts"]) < 300:
-        return _PRICE_CACHE["prices"]
+    if _RUNPOD_CACHE["prices"] and (now - _RUNPOD_CACHE["ts"]) < 300:
+        return _RUNPOD_CACHE["prices"]
 
     key = (runpod_key or os.getenv("RUNPOD_API_KEY", "")).strip()
     if not key:
@@ -46,8 +108,8 @@ async def fetch_live_gpu_market(runpod_key: str = "") -> Dict[str, float]:
                 if price and float(price) > 0:
                     parsed[name] = round(float(price), 2)
             if parsed:
-                _PRICE_CACHE["ts"] = now
-                _PRICE_CACHE["prices"] = parsed
+                _RUNPOD_CACHE["ts"] = now
+                _RUNPOD_CACHE["prices"] = parsed
             return parsed
     except Exception:
         return {}
@@ -62,10 +124,6 @@ async def deploy_runpod_pod(
     docker_args: str = "",
     env_vars: Optional[dict] = None,
 ) -> dict:
-    """
-    Launches a real GPU pod on RunPod using the customer's ephemeral API key.
-    The key is NEVER stored on disk or in HelioFlock's database.
-    """
     if not customer_runpod_key.strip():
         raise ValueError("Missing customer RunPod API key")
 
@@ -106,9 +164,31 @@ async def deploy_runpod_pod(
         resp.raise_for_status()
         body = resp.json()
         if body.get("errors"):
-            msg = body["errors"][0].get("message", "RunPod API error")
-            raise RuntimeError(msg)
+            raise RuntimeError(body["errors"][0].get("message", "RunPod API error"))
         pod = body.get("data", {}).get("podFindAndDeployOnDemand")
         if not pod:
             raise RuntimeError("No matching GPU capacity currently available on RunPod")
         return pod
+
+
+async def terminate_runpod_pod(customer_runpod_key: str, pod_id: str) -> bool:
+    """Terminates old RunPod pod immediately after checkpoint sync so customer is never double-billed."""
+    if not customer_runpod_key.strip() or not pod_id.strip():
+        return False
+
+    mutation = """
+    mutation TerminatePod($input: PodTerminateInput!) {
+      podTerminate(input: $input)
+    }
+    """
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"https://api.runpod.io/graphql?api_key={customer_runpod_key.strip()}",
+                json={"query": mutation, "variables": {"input": {"podId": pod_id}}},
+                timeout=10.0,
+            )
+            resp.raise_for_status()
+            return not bool(resp.json().get("errors"))
+    except Exception:
+        return False

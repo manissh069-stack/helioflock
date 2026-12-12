@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HelioFlock — Biomimetic Compute & Clean Energy OS</title>
+  <title>HelioFlock v2.0 — Biomimetic Compute &amp; Energy Clearinghouse</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     body { background-color: #070b14; color: #e2e8f0; }
-    #map { height: 400px; border-radius: 0.75rem; background: #0b1120; }
+    #map { height: 420px; border-radius: 0.75rem; background: #0b1120; }
     .leaflet-container { background: #0b1120; }
     .leaflet-tile-pane {
       filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(40%);
@@ -24,23 +24,25 @@
       <div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="inline-block w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
-          <h1 class="text-2xl font-bold tracking-tight text-white">HelioFlock <span class="text-emerald-400 text-sm font-medium">v1.3</span></h1>
-          <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Net-ROI + Region Pinned</span>
+          <h1 class="text-2xl font-bold tracking-tight text-white">HelioFlock <span class="text-emerald-400 text-sm font-medium">v2.0</span></h1>
+          <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Multi-Cloud + Energy Exchange</span>
           <span id="infra-badge" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Connecting...</span>
           <span id="spread-badge" class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">Spread: --%</span>
         </div>
-        <p class="text-xs text-slate-400 mt-1">Routes AI &amp; batch workloads toward cold air, surplus solar/wind &amp; cheaper GPUs—with compliance region pinning and net-ROI migration guardrails.</p>
+        <p class="text-xs text-slate-400 mt-1">Connects flexible AI workloads to cold-air hubs, live spot GPUs, UK/EU live grids &amp; curtailed behind-the-meter clean power.</p>
       </div>
 
-      <button onclick="toggleKeyModal()" class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
-        + Get Free API Key &amp; CLI
-      </button>
+      <div class="flex items-center gap-2">
+        <button onclick="toggleKeyModal()" class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
+          + Get Free API Key &amp; CLI
+        </button>
+      </div>
     </div>
 
-    <!-- Self-Serve Onboarding Drawer -->
+    <!-- Self-Serve Developer Onboarding Drawer -->
     <div id="key-modal" class="hidden bg-slate-900 border border-emerald-500/40 rounded-xl p-4 space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-bold text-emerald-400">Connect Any PyTorch / Python Script in 30 Seconds</h2>
+        <h2 class="text-sm font-bold text-emerald-400">Connect Any PyTorch / Python Script (Real Pilot Tracking)</h2>
         <button onclick="toggleKeyModal()" class="text-xs text-slate-400 hover:text-white">Close</button>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -49,32 +51,42 @@
         <button onclick="generateApiKey()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg px-4 py-2 text-xs">Generate Private API Key</button>
       </div>
       <div id="key-result" class="hidden bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
-        <div>Your Private Key (save now—use in "Private Workspace" filter below): <code id="new-api-key" class="text-emerald-400 font-bold select-all"></code></div>
+        <div>Your Private Key: <code id="new-api-key" class="text-emerald-400 font-bold select-all"></code></div>
         <div class="flex flex-wrap items-center gap-3">
           <a href="/download/cli.py" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold">Download cli.py</a>
-          <span class="text-slate-400">Run your training script through HelioFlock:</span>
+          <span class="text-slate-400">Run your real job (counts as a Verified Real Pilot):</span>
         </div>
         <pre id="cli-snippet" class="bg-black/70 p-2.5 rounded text-[11px] text-amber-300 overflow-x-auto select-all"></pre>
       </div>
     </div>
 
-    <!-- Global Impact Metrics Bar -->
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400">Cumulative Money Saved</div>
-        <div id="stat-money" class="text-xl font-bold text-amber-300">$0.00</div>
+    <!-- Investor Mode Switch + Impact Bar -->
+    <div class="space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="text-slate-400">Investor Transparency Filter:</span>
+        <div class="flex items-center gap-1.5 bg-slate-900 p-1 rounded-lg border border-slate-800">
+          <button id="mode-all" onclick="setMode('all')" class="px-3 py-1 rounded bg-emerald-500/20 text-emerald-300 font-semibold">All Runs (incl. Sandbox)</button>
+          <button id="mode-pilots" onclick="setMode('pilots')" class="px-3 py-1 rounded text-slate-400 hover:text-white font-semibold">Real External Pilots Only (<span id="pilot-count">0</span>)</button>
+        </div>
       </div>
-      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400">Drinking Water Saved</div>
-        <div id="stat-water" class="text-xl font-bold text-sky-300">0 L</div>
-      </div>
-      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400">CO₂ Emissions Avoided</div>
-        <div id="stat-co2" class="text-xl font-bold text-emerald-400">0 kg</div>
-      </div>
-      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400">Verified Net-ROI Migrations</div>
-        <div id="stat-mig" class="text-xl font-bold text-white">0</div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Cumulative Money Saved</div>
+          <div id="stat-money" class="text-xl font-bold text-amber-300">$0.00</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Drinking Water Saved</div>
+          <div id="stat-water" class="text-xl font-bold text-sky-300">0 L</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">CO₂ Emissions Avoided</div>
+          <div id="stat-co2" class="text-xl font-bold text-emerald-400">0 kg</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Verified Net-ROI Migrations</div>
+          <div id="stat-mig" class="text-xl font-bold text-white">0</div>
+        </div>
       </div>
     </div>
 
@@ -84,7 +96,7 @@
         <span class="text-slate-400 font-medium">Pin Region (Compliance):</span>
         <select id="region-select" onchange="changeRegion()" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-emerald-300 font-semibold">
           <option value="ALL">Global (Unrestricted)</option>
-          <option value="EU">Europe Only (GDPR / Cold-Air)</option>
+          <option value="EU">Europe Only (GDPR / UK / Nordic)</option>
           <option value="NA">North America Only</option>
           <option value="APAC">Asia-Pacific Only</option>
         </select>
@@ -98,11 +110,11 @@
       </div>
     </div>
 
-    <!-- Top Row: Map + Dual Launch Panel -->
+    <!-- Top Row: Map + 3-Tab Launch & Preflight Control Panel -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <div class="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-xl p-3">
         <div class="flex items-center justify-between mb-2 px-1">
-          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Live Global Flock Radar</span>
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Live Global Flock Radar (9 Hubs + UK Live Grid)</span>
           <span id="winner-badge" class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Scanning Earth...</span>
         </div>
         <div id="map"></div>
@@ -110,12 +122,14 @@
 
       <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-4">
         <div>
-          <div class="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 mb-3 text-xs font-semibold">
-            <button id="tab-sandbox" onclick="switchTab('sandbox')" class="py-1.5 rounded bg-emerald-500/20 text-emerald-300">Sandbox Demo</button>
-            <button id="tab-runpod" onclick="switchTab('runpod')" class="py-1.5 rounded text-slate-400 hover:text-white">Real RunPod GPU</button>
+          <!-- 3 Mode Tabs -->
+          <div class="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 mb-3 text-[11px] font-semibold">
+            <button id="tab-sandbox" onclick="switchTab('sandbox')" class="py-1.5 rounded bg-emerald-500/20 text-emerald-300">Sandbox</button>
+            <button id="tab-runpod" onclick="switchTab('runpod')" class="py-1.5 rounded text-slate-400 hover:text-white">RunPod GPU</button>
+            <button id="tab-preflight" onclick="switchTab('preflight')" class="py-1.5 rounded text-slate-400 hover:text-white">Data Preflight</button>
           </div>
 
-          <!-- Sandbox Launch Form -->
+          <!-- Tab 1: Sandbox Launch -->
           <div id="panel-sandbox" class="space-y-3 text-sm">
             <div>
               <label class="block text-xs text-slate-400 mb-1">Job Name</label>
@@ -141,9 +155,9 @@
             <p id="launch-msg" class="text-xs text-rose-400 hidden"></p>
           </div>
 
-          <!-- Real BYOC RunPod Form -->
+          <!-- Tab 2: Real RunPod BYOC -->
           <div id="panel-runpod" class="hidden space-y-2.5 text-xs">
-            <p class="text-slate-400">Uses your RunPod key ephemerally to boot a real GPU pod inside your pinned region (never stored).</p>
+            <p class="text-slate-400">Deploys a real GPU pod using your RunPod key ephemerally (never saved). Counts as a Real Pilot.</p>
             <input id="rp-hf-key" placeholder="HelioFlock API Key (e.g. hf_demo_key_123)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-white" />
             <input id="rp-key" type="password" placeholder="Your RunPod API Key (ephemeral)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-white" />
             <div class="grid grid-cols-2 gap-2">
@@ -158,6 +172,35 @@
               Deploy Real RunPod GPU
             </button>
             <p id="rp-msg" class="text-xs text-amber-300 hidden"></p>
+          </div>
+
+          <!-- Tab 3: Data-Gravity Preflight Guardrail -->
+          <div id="panel-preflight" class="hidden space-y-2.5 text-xs">
+            <p class="text-slate-400">Checks AWS/GCP egress fees vs. compute savings before moving a workload.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <select id="pf-type" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white">
+                <option value="lora_finetune">LoRA Fine-Tune</option>
+                <option value="batch_inference">Batch Inference</option>
+                <option value="rlhf">RLHF / Post-Train</option>
+                <option value="3d_render">3D Rendering</option>
+                <option value="full_pretrain">Full Pre-Train</option>
+              </select>
+              <select id="pf-cloud" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white">
+                <option value="r2">Cloudflare R2 ($0 Egress)</option>
+                <option value="aws">AWS S3 ($0.09/GB Egress)</option>
+                <option value="gcp">GCP Storage ($0.09/GB)</option>
+                <option value="runpod">RunPod Network Vol</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div><label class="text-[10px] text-slate-400">Dataset GB</label><input id="pf-data" type="number" value="25" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" /></div>
+              <div><label class="text-[10px] text-slate-400">GPUs</label><input id="pf-gpus" type="number" value="8" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" /></div>
+              <div><label class="text-[10px] text-slate-400">Hours</label><input id="pf-hours" type="number" value="24" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" /></div>
+            </div>
+            <button onclick="runPreflight()" class="w-full py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition">
+              Check Egress &amp; Migration Safety
+            </button>
+            <div id="pf-result" class="hidden p-2.5 rounded border text-[11px]"></div>
           </div>
         </div>
 
@@ -179,14 +222,12 @@
         </div>
       </div>
       <div id="ws-error" class="hidden text-xs text-rose-400"></div>
-      <div id="jobs-container" class="space-y-3 text-sm text-slate-400">
-        No jobs in this view yet. Click <span class="text-emerald-400 font-semibold">Launch &amp; Auto-Route Job</span>!
-      </div>
+      <div id="jobs-container" class="space-y-3 text-sm text-slate-400">No jobs found in this view yet.</div>
     </div>
 
     <!-- Live Hub Ranking Table -->
     <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 overflow-x-auto">
-      <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 mb-3">Live Environmental &amp; Price Telemetry</h2>
+      <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 mb-3">Live Environmental, Spot Risk &amp; Price Telemetry</h2>
       <table class="w-full text-left text-xs">
         <thead class="text-slate-400 border-b border-slate-800">
           <tr>
@@ -198,6 +239,7 @@
             <th class="py-2 pr-3">Wind</th>
             <th class="py-2 pr-3">Clean Grid</th>
             <th class="py-2 pr-3">Water (L/kWh)</th>
+            <th class="py-2 pr-3">Spot Risk</th>
             <th class="py-2 pr-3">GPU $/hr</th>
             <th class="py-2 pr-3">Flock Score</th>
             <th class="py-2">Status</th>
@@ -205,6 +247,49 @@
         </thead>
         <tbody id="hubs-table" class="divide-y divide-slate-800/70"></tbody>
       </table>
+    </div>
+
+    <!-- Two-Column Row: Live Vast.ai Market Feed + Stranded-Energy Partner Exchange -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <!-- Live Vast.ai Spot Feed -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-sky-300">Live Vast.ai Marketplace Offers</h2>
+          <span id="vast-count" class="text-xs text-slate-400">Querying...</span>
+        </div>
+        <div class="overflow-x-auto max-h-60 overflow-y-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-slate-400 border-b border-slate-800">
+              <tr><th class="py-1.5 pr-2">GPU</th><th class="py-1.5 pr-2">Region</th><th class="py-1.5 pr-2">Location</th><th class="py-1.5 pr-2">Reliability</th><th class="py-1.5">$/hr</th></tr>
+            </thead>
+            <tbody id="vast-table" class="divide-y divide-slate-800/60"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Stranded-Energy Partner Clearinghouse (The $1B Moat) -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div>
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-emerald-400">Stranded-Energy Partner Clearinghouse</h2>
+          <p class="text-[11px] text-slate-400">Solar/wind/hydro farms with curtailed power inject behind-the-meter GPU capacity directly into the router.</p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <input id="ep-name" placeholder="Farm Name (e.g. TexasWind)" class="col-span-2 bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-white" />
+          <select id="ep-hub" class="col-span-2 bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white">
+            <option value="us-west-texas">West Texas Hub</option>
+            <option value="is-reykjavik">Reykjavik Hub</option>
+            <option value="se-stockholm">Stockholm Hub</option>
+            <option value="uk-london">UK North Sea Hub</option>
+            <option value="es-madrid">Madrid Solar Hub</option>
+            <option value="ca-montreal">Montreal Hydro Hub</option>
+          </select>
+          <input id="ep-mw" type="number" step="0.5" value="5.0" placeholder="MW" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" />
+          <input id="ep-kwh" type="number" step="0.01" value="0.02" placeholder="$/kWh" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" />
+          <input id="ep-gpu" type="number" step="0.05" value="0.95" placeholder="GPU $/hr" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" />
+          <button onclick="addEnergyPartner()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded px-2 py-1.5">List Power</button>
+        </div>
+        <div id="ep-list" class="text-xs space-y-1 max-h-28 overflow-y-auto text-slate-300"></div>
+      </div>
     </div>
 
     <!-- Verified Customer Savings Ledger -->
@@ -239,35 +324,30 @@
     let latestHubs = {};
     let currentRegion = 'ALL';
     let activeWorkspaceKey = '';
+    let jobMode = 'all';
 
     function switchTab(tab) {
-      const isSandbox = tab === 'sandbox';
-      document.getElementById('panel-sandbox').classList.toggle('hidden', !isSandbox);
-      document.getElementById('panel-runpod').classList.toggle('hidden', isSandbox);
-      document.getElementById('tab-sandbox').className = isSandbox ? 'py-1.5 rounded bg-emerald-500/20 text-emerald-300' : 'py-1.5 rounded text-slate-400 hover:text-white';
-      document.getElementById('tab-runpod').className = !isSandbox ? 'py-1.5 rounded bg-sky-500/20 text-sky-300' : 'py-1.5 rounded text-slate-400 hover:text-white';
+      ['sandbox', 'runpod', 'preflight'].forEach(t => {
+        const active = t === tab;
+        document.getElementById(`panel-${t}`).classList.toggle('hidden', !active);
+        const colors = { sandbox: 'bg-emerald-500/20 text-emerald-300', runpod: 'bg-sky-500/20 text-sky-300', preflight: 'bg-amber-500/20 text-amber-300' };
+        document.getElementById(`tab-${t}`).className = active ? `py-1.5 rounded ${colors[t]}` : 'py-1.5 rounded text-slate-400 hover:text-white';
+      });
     }
 
-    function toggleKeyModal() {
-      document.getElementById('key-modal').classList.toggle('hidden');
-    }
+    function toggleKeyModal() { document.getElementById('key-modal').classList.toggle('hidden'); }
+    function changeRegion() { currentRegion = document.getElementById('region-select').value; refreshRadar(); }
 
-    function changeRegion() {
-      currentRegion = document.getElementById('region-select').value;
-      refreshRadar();
-    }
-
-    function applyWorkspace() {
-      activeWorkspaceKey = document.getElementById('ws-key').value.trim();
+    function setMode(m) {
+      jobMode = m;
+      document.getElementById('mode-all').className = m === 'all' ? 'px-3 py-1 rounded bg-emerald-500/20 text-emerald-300 font-semibold' : 'px-3 py-1 rounded text-slate-400 hover:text-white font-semibold';
+      document.getElementById('mode-pilots').className = m === 'pilots' ? 'px-3 py-1 rounded bg-sky-500/20 text-sky-300 font-semibold' : 'px-3 py-1 rounded text-slate-400 hover:text-white font-semibold';
       refreshJobs();
+      refreshLedger();
     }
 
-    function clearWorkspace() {
-      activeWorkspaceKey = '';
-      document.getElementById('ws-key').value = '';
-      document.getElementById('ws-error').classList.add('hidden');
-      refreshJobs();
-    }
+    function applyWorkspace() { activeWorkspaceKey = document.getElementById('ws-key').value.trim(); refreshJobs(); }
+    function clearWorkspace() { activeWorkspaceKey = ''; document.getElementById('ws-key').value = ''; document.getElementById('ws-error').classList.add('hidden'); refreshJobs(); }
 
     async function generateApiKey() {
       const name = document.getElementById('cust-name').value.trim();
@@ -285,6 +365,25 @@
         `pip install httpx\npython cli.py --server ${origin} --key ${data.api_key} run --name my-ai-job --gpus 8 --steps 20 -- python your_train_script.py`;
       document.getElementById('key-result').classList.remove('hidden');
       refreshLedger();
+    }
+
+    async function runPreflight() {
+      const res = await fetch('/api/preflight', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          workload_type: document.getElementById('pf-type').value,
+          source_cloud: document.getElementById('pf-cloud').value,
+          dataset_gb: parseFloat(document.getElementById('pf-data').value || '25'),
+          gpus: parseInt(document.getElementById('pf-gpus').value || '8', 10),
+          hours: parseFloat(document.getElementById('pf-hours').value || '24'),
+        })
+      });
+      const d = await res.json();
+      const box = document.getElementById('pf-result');
+      box.className = `p-2.5 rounded border text-[11px] ${d.safe_to_migrate ? 'bg-emerald-950/40 border-emerald-700 text-emerald-300' : 'bg-rose-950/40 border-rose-700 text-rose-300'}`;
+      box.innerHTML = `<strong>${d.verdict}</strong><br/>${d.advice}<br/>Egress: $${d.estimated_egress_cost_usd} | Gross Savings: $${d.estimated_gross_savings_usd}`;
+      box.classList.remove('hidden');
     }
 
     async function refreshRadar() {
@@ -322,8 +421,9 @@
           <div style="color:#0f172a;font-size:12px;">
             <strong>${h.name} (${h.region})</strong><br/>
             Score: <b>${h.flock_score}/100</b><br/>
-            Price: $${h.gpu_price_usd_hr}/hr<br/>
-            Temp: ${h.temp_c}°C | Water: ${h.water_liters_per_kwh} L/kWh
+            Price: $${h.gpu_price_usd_hr}/hr | Spot Risk: ${h.spot_risk_pct}%<br/>
+            Temp: ${h.temp_c}°C | Clean: ${h.effective_clean_pct}%<br/>
+            <span style="color:#475569">${h.data_source}</span>
           </div>
         `).addTo(markersLayer);
 
@@ -337,6 +437,7 @@
             <td class="py-2 pr-3">${h.wind_kmh} km/h</td>
             <td class="py-2 pr-3 text-emerald-400 font-semibold">${h.effective_clean_pct}%</td>
             <td class="py-2 pr-3">${h.water_liters_per_kwh}</td>
+            <td class="py-2 pr-3 text-slate-400">${h.spot_risk_pct}%</td>
             <td class="py-2 pr-3 text-amber-300 font-semibold">$${h.gpu_price_usd_hr.toFixed(2)}</td>
             <td class="py-2 pr-3 font-bold text-white">${h.flock_score}</td>
             <td class="py-2">
@@ -351,9 +452,9 @@
 
     async function refreshJobs() {
       const errBox = document.getElementById('ws-error');
-      const res = await fetch(`/api/jobs?api_key=${encodeURIComponent(activeWorkspaceKey)}`);
+      const res = await fetch(`/api/jobs?api_key=${encodeURIComponent(activeWorkspaceKey)}&mode=${jobMode}`);
       if (!res.ok) {
-        errBox.textContent = 'Invalid Workspace API Key — showing nothing until cleared.';
+        errBox.textContent = 'Invalid Workspace API Key';
         errBox.classList.remove('hidden');
         document.getElementById('jobs-container').innerHTML = '';
         return;
@@ -366,12 +467,13 @@
         document.getElementById('stat-water').textContent = `${data.totals.total_water_saved} L`;
         document.getElementById('stat-co2').textContent = `${data.totals.total_co2_avoided} kg`;
         document.getElementById('stat-mig').textContent = data.totals.total_migrations;
+        document.getElementById('pilot-count').textContent = data.totals.real_pilot_count;
       }
 
       const container = document.getElementById('jobs-container');
       routesLayer.clearLayers();
       if (!data.jobs.length) {
-        container.innerHTML = 'No jobs found in this workspace view yet.';
+        container.innerHTML = jobMode === 'pilots' ? 'No Real External Pilots run yet — connect a RunPod job or CLI run!' : 'No jobs found in this view yet.';
         return;
       }
 
@@ -387,36 +489,30 @@
           }
         });
 
-        const statusColors = {
-          RUNNING: 'bg-emerald-500/20 text-emerald-300',
-          MIGRATING: 'bg-amber-500/20 text-amber-300',
-          COMPLETED: 'bg-sky-500/20 text-sky-300',
-          INTERRUPTED: 'bg-slate-700 text-slate-300',
-          FAILED: 'bg-rose-500/20 text-rose-300',
-        };
+        const badge = job.is_sandbox
+          ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400">SANDBOX</span>'
+          : '<span class="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold">REAL PILOT</span>';
 
         return `
           <div class="bg-slate-950/90 border border-slate-800 rounded-lg p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-2.5">
                 <span class="font-bold text-white">${job.name}</span>
+                ${badge}
                 <span class="text-xs text-slate-500">#${job.job_id} • ${job.gpus} GPUs • [${job.region_scope || 'ALL'}]</span>
-                <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${statusColors[job.status] || 'bg-slate-800'}">${job.status}</span>
               </div>
               <div class="flex items-center gap-2">
                 <span class="text-xs text-slate-300">Hub: <strong class="text-emerald-400">${job.current_hub_name}</strong></span>
                 <a href="/api/jobs/${job.job_id}/certificate" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-sky-300 border border-slate-700">Receipt JSON</a>
-                ${job.status === 'RUNNING' ? `<button onclick="forceMigrate('${job.job_id}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-amber-300 border border-slate-700">Migrate</button>` : ''}
+                ${job.status === 'RUNNING' && job.is_sandbox ? `<button onclick="forceMigrate('${job.job_id}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-amber-300 border border-slate-700">Migrate</button>` : ''}
               </div>
             </div>
             <div>
               <div class="flex justify-between text-xs text-slate-400 mb-1">
-                <span>Step ${job.current_step} / ${job.total_steps}</span>
+                <span>Step ${job.current_step} / ${job.total_steps} (${job.status})</span>
                 <span>${pct}%</span>
               </div>
-              <div class="w-full bg-slate-800 rounded-full h-2">
-                <div class="bg-emerald-400 h-2 rounded-full transition-all duration-300" style="width:${pct}%"></div>
-              </div>
+              <div class="w-full bg-slate-800 rounded-full h-2"><div class="bg-emerald-400 h-2 rounded-full transition-all" style="width:${pct}%"></div></div>
             </div>
             <div class="grid grid-cols-3 gap-3 text-center bg-slate-900/70 rounded-lg p-2.5 border border-slate-800/80">
               <div><div class="text-[11px] text-slate-400">Money Saved</div><div class="text-base font-bold text-amber-300">$${job.money_saved_usd.toFixed(2)}</div></div>
@@ -433,11 +529,46 @@
       }).join('');
     }
 
-    async function refreshLedger() {
-      const res = await fetch('/api/ledger');
+    async function refreshVastMarket() {
+      try {
+        const res = await fetch('/api/market-offers');
+        const data = await res.json();
+        document.getElementById('vast-count').textContent = data.count ? `${data.count} live nodes` : 'Live feed standby';
+        const tbody = document.getElementById('vast-table');
+        tbody.innerHTML = data.offers.length
+          ? data.offers.map(o => `<tr><td class="py-1.5 pr-2 font-medium text-white">${o.gpu_name}</td><td class="py-1.5 pr-2 text-emerald-300">${o.region}</td><td class="py-1.5 pr-2 text-slate-400">${o.location}</td><td class="py-1.5 pr-2">${(o.reliability*100).toFixed(1)}%</td><td class="py-1.5 text-amber-300 font-bold">$${o.price_hr.toFixed(2)}</td></tr>`).join('')
+          : '<tr><td colspan="5" class="py-3 text-slate-500">Vast.ai public feed temporarily rate-limited; hub benchmarks active.</td></tr>';
+      } catch {}
+    }
+
+    async function refreshEnergyPartners() {
+      const res = await fetch('/api/energy-partners');
       const data = await res.json();
-      const tbody = document.getElementById('ledger-table');
-      tbody.innerHTML = data.customers.map(c => `
+      document.getElementById('ep-list').innerHTML = data.partners.length
+        ? data.partners.map(p => `<div class="bg-slate-950 border border-emerald-900/50 rounded px-2.5 py-1.5 flex justify-between"><span><strong class="text-emerald-300">${p.partner_name}</strong> (${p.hub_id})</span><span>${p.megawatts_available} MW @ $${p.power_cost_kwh}/kWh → <strong class="text-amber-300">$${p.discounted_gpu_price_hr}/hr</strong></span></div>`).join('')
+        : '<span class="text-slate-500">No curtailment partners listed yet — add one above to test behind-the-meter pricing!</span>';
+    }
+
+    async function addEnergyPartner() {
+      await fetch('/api/energy-partners', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          partner_name: document.getElementById('ep-name').value || 'SurplusWindCo',
+          hub_id: document.getElementById('ep-hub').value,
+          megawatts_available: parseFloat(document.getElementById('ep-mw').value || '5'),
+          power_cost_kwh: parseFloat(document.getElementById('ep-kwh').value || '0.02'),
+          discounted_gpu_price_hr: parseFloat(document.getElementById('ep-gpu').value || '0.95'),
+        }),
+      });
+      refreshEnergyPartners();
+      refreshRadar();
+    }
+
+    async function refreshLedger() {
+      const res = await fetch(`/api/ledger?mode=${jobMode}`);
+      const data = await res.json();
+      document.getElementById('ledger-table').innerHTML = data.customers.map(c => `
         <tr>
           <td class="py-2 pr-3 font-medium text-white">${c.customer_name}</td>
           <td class="py-2 pr-3 font-mono text-slate-400">${c.api_key}</td>
@@ -469,8 +600,8 @@
         msg.textContent = err.detail || 'Launch failed';
         msg.classList.remove('hidden');
       }
-      await refreshJobs();
-      await refreshLedger();
+      refreshJobs();
+      refreshLedger();
     }
 
     async function deployRealRunPod() {
@@ -493,29 +624,24 @@
       });
       const data = await res.json();
       msg.textContent = res.ok ? `Pod ${data.pod.id} deployed in ${data.target_hub.name}!` : (data.detail || 'Error');
-      await refreshJobs();
+      refreshJobs();
     }
 
-    async function forceMigrate(jobId) {
-      await fetch(`/api/jobs/${jobId}/migrate`, { method: 'POST' });
-      await refreshJobs();
-    }
-
+    async function forceMigrate(jobId) { await fetch(`/api/jobs/${jobId}/migrate`, { method: 'POST' }); refreshJobs(); }
     async function setSim(scenario) {
-      await fetch('/api/simulate', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ scenario }),
-      });
-      await refreshRadar();
+      await fetch('/api/simulate', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ scenario }) });
+      refreshRadar();
     }
 
     refreshRadar();
     refreshJobs();
     refreshLedger();
+    refreshVastMarket();
+    refreshEnergyPartners();
     setInterval(refreshRadar, 5000);
     setInterval(refreshJobs, 1500);
     setInterval(refreshLedger, 5000);
+    setInterval(refreshVastMarket, 30000);
   </script>
 </body>
 </html>

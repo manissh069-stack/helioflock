@@ -35,6 +35,8 @@ class JobRecord:
     status: str = "QUEUED"
     auto_migrate: bool = True
     region_scope: str = "ALL"
+    is_sandbox: bool = True
+    runpod_pod_id: str = ""
     current_hub_id: str = ""
     current_hub_name: str = ""
     current_hub_score: float = 0.0
@@ -137,6 +139,7 @@ class JobManager:
             total_steps=total_steps,
             auto_migrate=auto_migrate,
             region_scope=region_scope.upper(),
+            is_sandbox=True,
             current_hub_id=best.hub_id,
             current_hub_name=best.name,
             current_hub_score=best.flock_score,
@@ -144,7 +147,7 @@ class JobManager:
         )
         job._active_hub_obj = best
         self.jobs[job_id] = job
-        self._append_log(job, f"Scope [{job.region_scope}] selected: {best.name} (Score {best.flock_score}, ${best.gpu_price_usd_hr}/hr, {best.temp_c}°C)")
+        self._append_log(job, f"Sandbox [{job.region_scope}] selected: {best.name} (Score {best.flock_score}, ${best.gpu_price_usd_hr}/hr)")
         self._start_worker(job, best)
         save_job(job.to_dict(), job.api_key)
         return job
