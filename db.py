@@ -75,7 +75,6 @@ def init_db():
         )
     """)
 
-    # Safe backwards-compatible migration for existing Neon Postgres / SQLite tables
     try:
         if _is_pg():
             cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS is_sandbox INTEGER DEFAULT 1")
@@ -94,6 +93,15 @@ def init_db():
             megawatts_available DOUBLE PRECISION NOT NULL,
             power_cost_kwh DOUBLE PRECISION NOT NULL,
             discounted_gpu_price_hr DOUBLE PRECISION NOT NULL,
+            created_at DOUBLE PRECISION NOT NULL
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS funnel_events (
+            id TEXT PRIMARY KEY,
+            event_name TEXT NOT NULL,
+            meta TEXT DEFAULT '',
             created_at DOUBLE PRECISION NOT NULL
         )
     """)
@@ -264,3 +272,47 @@ def load_energy_partners() -> List[dict]:
     rows = cur.fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def track_event(event_name: str, meta: str = ""):
+    try:
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute(
+            _q("INSERT INTO funnel_events (id, event_name, meta, created_at) VALUES (?, ?, ?, ?)"),
+            (secrets.token_hex(8), event_name, meta[:120], time.time()),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def get_funnel_summary() -> dict:
+    conn = get_conn()
+    cur = conn.cursor()
+    day_ago = time.time() - 86400
+
+    cur.execute("""
+        SELECT event_name, COUNT(*) AS total
+        FROM funnel_events
+        GROUP BY event_name
+        ORDER BY total DESC
+    """)
+    all_time = {r["event_name"]: int(r["total"]) for r in cur.fetchall()}
+
+    cur.execute(
+        _q("SELECT event_name, COUNT(*) AS total FROM funnel_events WHERE created_at >= ? GROUP BY event_name"),
+        (day_ago,),
+    )
+    last_24h = {r["event_name"]: int(r["total"]) for r in cur.fetchall()}
+
+    cur.execute("SELECT COUNT(*) AS cnt FROM api_keys")
+    total_keys = int(cur.fetchone()["cnt"])
+    conn.close()
+
+    return {
+        "total_api_keys_created": max(0, total_keys - 1),
+        "last_24h": last_24h,
+        "all_time": all_time,
+    }

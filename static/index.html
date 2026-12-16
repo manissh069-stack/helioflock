@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HelioFlock v2.1 — Biomimetic Compute &amp; Energy Clearinghouse</title>
+  <meta name="description" content="HelioFlock routes AI training &amp; batch workloads toward cheaper GPUs, cold-air cooling, and live renewable grids—with AWS egress preflight and verified CO2/water receipts." />
+  <meta property="og:title" content="HelioFlock — Biomimetic GPU &amp; Clean-Energy Router" />
+  <meta property="og:description" content="Cut AI training bills 35–50% while saving freshwater &amp; carbon. Live UK/EU grid telemetry, region pinning, and RunPod BYOC." />
+  <meta property="og:url" content="https://helioflock.onrender.com" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -322,6 +326,10 @@
   </div>
 
   <script>
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+    }
+
     const map = L.map('map', { worldCopyJump: true, zoomControl: true }).setView([32, -10], 2);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
@@ -355,15 +363,15 @@
         document.getElementById('method-box').innerHTML = `
           <div class="bg-slate-950 p-3 rounded border border-slate-800 space-y-1">
             <div class="text-sky-300 font-semibold">Flock Scoring Weights</div>
-            <div>• GPU Cost Arbitrage: <b>${m.scoring_weights.gpu_cost_arbitrage}</b></div>
-            <div>• Renewable Grid Clean %: <b>${m.scoring_weights.renewable_grid_clean_pct}</b></div>
-            <div>• Cold-Air Cooling Water: <b>${m.scoring_weights.cold_air_water_savings}</b></div>
+            <div>• GPU Cost Arbitrage: <b>${esc(m.scoring_weights.gpu_cost_arbitrage)}</b></div>
+            <div>• Renewable Grid Clean %: <b>${esc(m.scoring_weights.renewable_grid_clean_pct)}</b></div>
+            <div>• Cold-Air Cooling Water: <b>${esc(m.scoring_weights.cold_air_water_savings)}</b></div>
           </div>
           <div class="bg-slate-950 p-3 rounded border border-slate-800 space-y-1">
             <div class="text-emerald-400 font-semibold">Legacy Comparison Baselines</div>
-            <div>• Legacy H100 Baseline: <b>$${m.baseline_assumptions.legacy_gpu_price_usd_hr}/hr</b> (${m.baseline_assumptions.node_power_draw_kw_per_gpu} kW/GPU)</div>
-            <div>• Water Model: ${m.cooling_water_model}</div>
-            <div>• Guardrail: ${m.migration_guardrail}</div>
+            <div>• Legacy H100 Baseline: <b>$${esc(m.baseline_assumptions.legacy_gpu_price_usd_hr)}/hr</b> (${esc(m.baseline_assumptions.node_power_draw_kw_per_gpu)} kW/GPU)</div>
+            <div>• Water Model: ${esc(m.cooling_water_model)}</div>
+            <div>• Guardrail: ${esc(m.migration_guardrail)}</div>
           </div>
         `;
       }
@@ -415,13 +423,13 @@
       const d = await res.json();
       const box = document.getElementById('pf-result');
       box.className = `p-2.5 rounded border text-[11px] ${d.safe_to_migrate ? 'bg-emerald-950/40 border-emerald-700 text-emerald-300' : 'bg-rose-950/40 border-rose-700 text-rose-300'}`;
-      box.innerHTML = `<strong>${d.verdict}</strong><br/>${d.advice}<br/>Egress: $${d.estimated_egress_cost_usd} | Gross Savings: $${d.estimated_gross_savings_usd}`;
+      box.innerHTML = `<strong>${esc(d.verdict)}</strong><br/>${esc(d.advice)}<br/>Egress: $${esc(d.estimated_egress_cost_usd)} | Gross Savings: $${esc(d.estimated_gross_savings_usd)}`;
       box.classList.remove('hidden');
     }
 
     async function refreshRadar() {
       const [radarRes, spreadRes] = await Promise.all([
-        fetch(`/api/radar?region=${currentRegion}`),
+        fetch(`/api/radar?region=${encodeURIComponent(currentRegion)}`),
         fetch('/api/price-spread')
       ]);
       const data = await radarRes.json();
@@ -452,32 +460,32 @@
           weight: idx === 0 ? 3 : 1.5
         }).bindPopup(`
           <div style="color:#0f172a;font-size:12px;">
-            <strong>${h.name} (${h.region})</strong><br/>
-            Score: <b>${h.flock_score}/100</b><br/>
-            Price: $${h.gpu_price_usd_hr}/hr | Spot Risk: ${h.spot_risk_pct}%<br/>
-            Temp: ${h.temp_c}°C | Clean: ${h.effective_clean_pct}%<br/>
-            <span style="color:#475569">${h.data_source}</span>
+            <strong>${esc(h.name)} (${esc(h.region)})</strong><br/>
+            Score: <b>${esc(h.flock_score)}/100</b><br/>
+            Price: $${esc(h.gpu_price_usd_hr)}/hr | Spot Risk: ${esc(h.spot_risk_pct)}%<br/>
+            Temp: ${esc(h.temp_c)}°C | Clean: ${esc(h.effective_clean_pct)}%<br/>
+            <span style="color:#475569">${esc(h.data_source)}</span>
           </div>
         `).addTo(markersLayer);
 
         tbody.innerHTML += `
           <tr class="${idx === 0 ? 'bg-emerald-950/20' : ''}">
             <td class="py-2 pr-3 font-bold ${idx === 0 ? 'text-emerald-400' : 'text-slate-400'}">#${idx + 1}</td>
-            <td class="py-2 pr-3 font-medium text-white">${h.name}<div class="text-[10px] text-slate-500">${h.energy_type}</div></td>
-            <td class="py-2 pr-3 text-slate-300 font-semibold">${h.region}</td>
-            <td class="py-2 pr-3">${h.temp_c}°C</td>
-            <td class="py-2 pr-3">${h.solar_wm2} W/m²</td>
-            <td class="py-2 pr-3">${h.wind_kmh} km/h</td>
-            <td class="py-2 pr-3 text-emerald-400 font-semibold">${h.effective_clean_pct}%</td>
-            <td class="py-2 pr-3">${h.water_liters_per_kwh}</td>
-            <td class="py-2 pr-3 text-slate-400">${h.spot_risk_pct}%</td>
-            <td class="py-2 pr-3 text-amber-300 font-semibold">$${h.gpu_price_usd_hr.toFixed(2)}</td>
-            <td class="py-2 pr-3 font-bold text-white">${h.flock_score}</td>
+            <td class="py-2 pr-3 font-medium text-white">${esc(h.name)}<div class="text-[10px] text-slate-500">${esc(h.energy_type)}</div></td>
+            <td class="py-2 pr-3 text-slate-300 font-semibold">${esc(h.region)}</td>
+            <td class="py-2 pr-3">${esc(h.temp_c)}°C</td>
+            <td class="py-2 pr-3">${esc(h.solar_wm2)} W/m²</td>
+            <td class="py-2 pr-3">${esc(h.wind_kmh)} km/h</td>
+            <td class="py-2 pr-3 text-emerald-400 font-semibold">${esc(h.effective_clean_pct)}%</td>
+            <td class="py-2 pr-3">${esc(h.water_liters_per_kwh)}</td>
+            <td class="py-2 pr-3 text-slate-400">${esc(h.spot_risk_pct)}%</td>
+            <td class="py-2 pr-3 text-amber-300 font-semibold">$${Number(h.gpu_price_usd_hr).toFixed(2)}</td>
+            <td class="py-2 pr-3 font-bold text-white">${esc(h.flock_score)}</td>
             <td class="py-2">
               <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${
                 idx === 0 ? 'bg-emerald-500/20 text-emerald-300' :
                 h.flock_score >= 54 ? 'bg-sky-500/15 text-sky-300' : 'bg-rose-500/15 text-rose-300'
-              }">${h.decision}</span>
+              }">${esc(h.decision)}</span>
             </td>
           </tr>`;
       });
@@ -485,7 +493,7 @@
 
     async function refreshJobs() {
       const errBox = document.getElementById('ws-error');
-      const res = await fetch(`/api/jobs?api_key=${encodeURIComponent(activeWorkspaceKey)}&mode=${jobMode}`);
+      const res = await fetch(`/api/jobs?api_key=${encodeURIComponent(activeWorkspaceKey)}&mode=${encodeURIComponent(jobMode)}`);
       if (!res.ok) {
         errBox.textContent = 'Invalid Workspace API Key';
         errBox.classList.remove('hidden');
@@ -530,34 +538,34 @@
           <div class="bg-slate-950/90 border border-slate-800 rounded-lg p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2.5">
-                <span class="font-bold text-white">${job.name}</span>
+                <span class="font-bold text-white">${esc(job.name)}</span>
                 ${badge}
-                <span class="text-xs text-slate-500">#${job.job_id} • ${job.gpus} GPUs • [${job.region_scope || 'ALL'}]</span>
+                <span class="text-xs text-slate-500">#${esc(job.job_id)} • ${esc(job.gpus)} GPUs • [${esc(job.region_scope || 'ALL')}]</span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs text-slate-300">Hub: <strong class="text-emerald-400">${job.current_hub_name}</strong></span>
-                <a href="/api/jobs/${job.job_id}/certificate" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-sky-300 border border-slate-700">Receipt JSON</a>
-                ${job.status === 'RUNNING' && job.is_sandbox ? `<button onclick="forceMigrate('${job.job_id}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-amber-300 border border-slate-700">Migrate</button>` : ''}
+                <span class="text-xs text-slate-300">Hub: <strong class="text-emerald-400">${esc(job.current_hub_name)}</strong></span>
+                <a href="/api/jobs/${encodeURIComponent(job.job_id)}/certificate" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-sky-300 border border-slate-700">Receipt JSON</a>
+                ${job.status === 'RUNNING' && job.is_sandbox ? `<button onclick="forceMigrate('${esc(job.job_id)}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-amber-300 border border-slate-700">Migrate</button>` : ''}
               </div>
             </div>
             <div>
               <div class="flex justify-between text-xs text-slate-400 mb-1">
-                <span>Step ${job.current_step} / ${job.total_steps} (${job.status})</span>
+                <span>Step ${esc(job.current_step)} / ${esc(job.total_steps)} (${esc(job.status)})</span>
                 <span>${pct}%</span>
               </div>
               <div class="w-full bg-slate-800 rounded-full h-2"><div class="bg-emerald-400 h-2 rounded-full transition-all" style="width:${pct}%"></div></div>
             </div>
             <div class="grid grid-cols-3 gap-3 text-center bg-slate-900/70 rounded-lg p-2.5 border border-slate-800/80">
-              <div><div class="text-[11px] text-slate-400">Money Saved</div><div class="text-base font-bold text-amber-300">$${job.money_saved_usd.toFixed(2)}</div></div>
-              <div><div class="text-[11px] text-slate-400">Drinking Water Saved</div><div class="text-base font-bold text-sky-300">${job.water_saved_liters} L</div></div>
-              <div><div class="text-[11px] text-slate-400">CO₂ Avoided</div><div class="text-base font-bold text-emerald-400">${job.co2_avoided_kg} kg</div></div>
+              <div><div class="text-[11px] text-slate-400">Money Saved</div><div class="text-base font-bold text-amber-300">$${Number(job.money_saved_usd).toFixed(2)}</div></div>
+              <div><div class="text-[11px] text-slate-400">Drinking Water Saved</div><div class="text-base font-bold text-sky-300">${esc(job.water_saved_liters)} L</div></div>
+              <div><div class="text-[11px] text-slate-400">CO₂ Avoided</div><div class="text-base font-bold text-emerald-400">${esc(job.co2_avoided_kg)} kg</div></div>
             </div>
             ${job.migration_history.length ? `
               <div class="text-xs text-emerald-300/90 bg-emerald-950/30 border border-emerald-800/40 rounded p-2">
                 <strong>Flock Migrations:</strong>
-                ${job.migration_history.map(m => `<div>• [${m.timestamp}] Step ${m.step}: ${m.from_hub} ➔ ${m.to_hub} (${m.reason})</div>`).join('')}
+                ${job.migration_history.map(m => `<div>• [${esc(m.timestamp)}] Step ${esc(m.step)}: ${esc(m.from_hub)} ➔ ${esc(m.to_hub)} (${esc(m.reason)})</div>`).join('')}
               </div>` : ''}
-            <pre class="text-[11px] text-slate-400 bg-black/60 rounded p-2.5 max-h-28 overflow-y-auto font-mono">${job.logs.slice(-6).join('\n')}</pre>
+            <pre class="text-[11px] text-slate-400 bg-black/60 rounded p-2.5 max-h-28 overflow-y-auto font-mono">${esc(job.logs.slice(-6).join('\n'))}</pre>
           </div>`;
       }).join('');
     }
@@ -567,14 +575,13 @@
         const res = await fetch('/api/market-offers');
         const data = await res.json();
         document.getElementById('vast-count').textContent = data.source || 'Active';
-        const tbody = document.getElementById('vast-table');
-        tbody.innerHTML = data.offers.map(o => `
+        document.getElementById('vast-table').innerHTML = data.offers.map(o => `
           <tr>
-            <td class="py-1.5 pr-2 font-medium text-white">${o.gpu_name}</td>
-            <td class="py-1.5 pr-2 text-emerald-300">${o.region}</td>
-            <td class="py-1.5 pr-2 text-slate-400">${o.location}</td>
-            <td class="py-1.5 pr-2">${(o.reliability * 100).toFixed(1)}%</td>
-            <td class="py-1.5 text-amber-300 font-bold">$${o.price_hr.toFixed(2)}</td>
+            <td class="py-1.5 pr-2 font-medium text-white">${esc(o.gpu_name)}</td>
+            <td class="py-1.5 pr-2 text-emerald-300">${esc(o.region)}</td>
+            <td class="py-1.5 pr-2 text-slate-400">${esc(o.location)}</td>
+            <td class="py-1.5 pr-2">${(Number(o.reliability) * 100).toFixed(1)}%</td>
+            <td class="py-1.5 text-amber-300 font-bold">$${Number(o.price_hr).toFixed(2)}</td>
           </tr>
         `).join('');
       } catch {}
@@ -584,7 +591,7 @@
       const res = await fetch('/api/energy-partners');
       const data = await res.json();
       document.getElementById('ep-list').innerHTML = data.partners.length
-        ? data.partners.map(p => `<div class="bg-slate-950 border border-emerald-900/50 rounded px-2.5 py-1.5 flex justify-between"><span><strong class="text-emerald-300">${p.partner_name}</strong> (${p.hub_id})</span><span>${p.megawatts_available} MW @ $${p.power_cost_kwh}/kWh → <strong class="text-amber-300">$${p.discounted_gpu_price_hr}/hr</strong></span></div>`).join('')
+        ? data.partners.map(p => `<div class="bg-slate-950 border border-emerald-900/50 rounded px-2.5 py-1.5 flex justify-between"><span><strong class="text-emerald-300">${esc(p.partner_name)}</strong> (${esc(p.hub_id)})</span><span>${esc(p.megawatts_available)} MW @ $${esc(p.power_cost_kwh)}/kWh → <strong class="text-amber-300">$${esc(p.discounted_gpu_price_hr)}/hr</strong></span></div>`).join('')
         : '<span class="text-slate-500">No curtailment partners listed yet — add one above to test behind-the-meter pricing!</span>';
     }
 
@@ -605,17 +612,17 @@
     }
 
     async function refreshLedger() {
-      const res = await fetch(`/api/ledger?mode=${jobMode}`);
+      const res = await fetch(`/api/ledger?mode=${encodeURIComponent(jobMode)}`);
       const data = await res.json();
       document.getElementById('ledger-table').innerHTML = data.customers.map(c => `
         <tr>
-          <td class="py-2 pr-3 font-medium text-white">${c.customer_name}</td>
-          <td class="py-2 pr-3 font-mono text-slate-400">${c.api_key}</td>
-          <td class="py-2 pr-3">${c.total_jobs}</td>
-          <td class="py-2 pr-3 text-amber-300 font-semibold">$${c.total_saved_usd.toFixed(2)}</td>
-          <td class="py-2 pr-3 text-sky-300">${c.total_water_liters} L</td>
-          <td class="py-2 pr-3 text-emerald-400">${c.total_co2_kg} kg</td>
-          <td class="py-2 font-bold text-emerald-300">$${c.helioflock_fee_15pct_usd.toFixed(2)}</td>
+          <td class="py-2 pr-3 font-medium text-white">${esc(c.customer_name)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-400">${esc(c.api_key)}</td>
+          <td class="py-2 pr-3">${esc(c.total_jobs)}</td>
+          <td class="py-2 pr-3 text-amber-300 font-semibold">$${Number(c.total_saved_usd).toFixed(2)}</td>
+          <td class="py-2 pr-3 text-sky-300">${esc(c.total_water_liters)} L</td>
+          <td class="py-2 pr-3 text-emerald-400">${esc(c.total_co2_kg)} kg</td>
+          <td class="py-2 font-bold text-emerald-300">$${Number(c.helioflock_fee_15pct_usd).toFixed(2)}</td>
         </tr>
       `).join('');
     }
@@ -666,10 +673,15 @@
       refreshJobs();
     }
 
-    async function forceMigrate(jobId) { await fetch(`/api/jobs/${jobId}/migrate`, { method: 'POST' }); refreshJobs(); }
+    async function forceMigrate(jobId) { await fetch(`/api/jobs/${encodeURIComponent(jobId)}/migrate`, { method: 'POST' }); refreshJobs(); }
     async function setSim(scenario) {
       await fetch('/api/simulate', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ scenario }) });
       refreshRadar();
+    }
+
+    if (!sessionStorage.getItem('hf_visited')) {
+      sessionStorage.setItem('hf_visited', '1');
+      fetch('/api/track/visit', { method: 'POST' }).catch(() => {});
     }
 
     refreshRadar();

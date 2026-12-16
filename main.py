@@ -11,10 +11,12 @@ from db import (
     _is_pg,
     create_customer_key,
     get_billing_ledger,
+    get_funnel_summary,
     init_db,
     load_energy_partners,
     save_energy_partner,
     save_job,
+    track_event,
     verify_api_key,
 )
 from engine import (
@@ -27,10 +29,9 @@ from engine import (
 from providers import deploy_runpod_pod, fetch_vast_live_offers, terminate_runpod_pod
 from runner import JobRecord, job_manager
 
-app = FastAPI(title="HelioFlock OS", version="2.0.0")
+app = FastAPI(title="HelioFlock OS", version="2.1.0")
 init_db()
 
-# Rehydrate Stranded-Energy Partners from Postgres/SQLite on startup
 for p in load_energy_partners():
     STRANDED_ENERGY_OVERRIDES[p["hub_id"]] = p
 
@@ -107,11 +108,24 @@ async def startup_event():
     asyncio.create_task(job_manager.monitor_loop())
 
 
+@app.post("/api/track/visit")
+async def track_human_visit():
+    track_event("human_browser_visit")
+    return {"ok": True}
+
+
+@app.get("/api/admin/stats")
+async def founder_stats(admin_key: str = Query("")):
+    if not ADMIN_KEY or not hmac.compare_digest(admin_key.strip(), ADMIN_KEY):
+        raise HTTPException(status_code=403, detail="Unauthorized: pass ?admin_key=YOUR_ADMIN_KEY")
+    return get_funnel_summary()
+
+
 @app.get("/health")
 async def health():
     return {
         "status": "ok",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "database": "postgresql" if _is_pg() else "sqlite",
         "r2_configured": bool(os.getenv("R2_BUCKET_NAME")),
         "energy_partners_count": len(STRANDED_ENERGY_OVERRIDES),
@@ -125,6 +139,7 @@ async def serve_ui():
 
 @app.get("/download/cli.py")
 async def download_cli():
+    track_event("cli_downloaded")
     return FileResponse("cli.py", media_type="text/x-python", filename="cli.py")
 
 
@@ -140,6 +155,22 @@ async def get_radar(region: str = Query("ALL")):
         "r2_enabled": bool(os.getenv("R2_BUCKET_NAME")),
         "winner": hubs[0].to_dict(),
         "hubs": [h.to_dict() for h in hubs],
+    }
+
+
+@app.get("/api/methodology")
+async def get_methodology():
+    track_event("audit_formulas_opened")
+    return {
+        "scoring_weights": {"gpu_cost_arbitrage": "45%", "renewable_grid_clean_pct": "30%", "cold_air_water_savings": "25%"},
+        "baseline_assumptions": {
+            "legacy_gpu_price_usd_hr": 3.50,
+            "legacy_water_liters_per_kwh": 1.80,
+            "legacy_grid_co2_kg_per_kwh": 0.42,
+            "node_power_draw_kw_per_gpu": 0.70,
+        },
+        "cooling_water_model": "Free-air cooling <= 12°C uses ~0.08 L/kWh; hot climates >= 30°C evaporate ~2.10 L/kWh.",
+        "migration_guardrail": "Moves only when Net Gain = (Gross Remaining Savings - Checkpoint Sync & Boot Overhead) > $0.",
     }
 
 
@@ -160,6 +191,7 @@ async def live_market_offers():
 
 @app.post("/api/preflight")
 async def run_preflight(req: PreflightRequest):
+    track_event("preflight_checked", req.source_cloud)
     return evaluate_data_gravity_preflight(
         workload_type=req.workload_type,
         dataset_gb=req.dataset_gb,
@@ -191,23 +223,10 @@ async def register_energy_partner(req: EnergyPartnerRequest):
     }
     save_energy_partner(partner)
     STRANDED_ENERGY_OVERRIDES[req.hub_id] = partner
+    track_event("energy_partner_listed", req.partner_name)
     return {"partner": partner, "message": "Curtailment power block is now live in the routing radar!"}
 
-@app.get("/api/methodology")
-async def get_methodology():
-    """Transparent engineering & financial formulas for advisor/YC due diligence."""
-    return {
-        "scoring_weights": {"gpu_cost_arbitrage": "45%", "renewable_grid_clean_pct": "30%", "cold_air_water_savings": "25%"},
-        "baseline_assumptions": {
-            "legacy_gpu_price_usd_hr": 3.50,
-            "legacy_water_liters_per_kwh": 1.80,
-            "legacy_grid_co2_kg_per_kwh": 0.42,
-            "node_power_draw_kw_per_gpu": 0.70,
-        },
-        "cooling_water_model": "Free-air cooling <= 12°C uses ~0.08 L/kWh; hot climates >= 30°C evaporate ~2.10 L/kWh.",
-        "migration_guardrail": "Moves only when Net Gain = (Gross Remaining Savings - Checkpoint Sync & Boot Overhead) > $0.",
-    }
-    
+
 @app.get("/api/price-spread")
 async def price_spread_proof():
     hubs = await evaluate_all_hubs("ALL")
@@ -235,7 +254,7 @@ async def list_jobs(api_key: str = Query(""), mode: str = Query("all")):
             raise HTTPException(status_code=401, detail="Invalid Workspace API Key")
         visible = [j for j in scoped_all if j.api_key == key]
     else:
-        visible = [j for j in scoped_all if j.api_key == "hf_demo_key_123" or not j.is_sandbox]
+        visible = [j for j in scoped_all if j.api_key == "hf_demo_key_123"]
 
     totals = {
         "total_money_saved": round(sum(j.money_saved_usd for j in scoped_all), 2),
@@ -286,6 +305,7 @@ async def create_job(req: LaunchJobRequest):
             auto_migrate=req.auto_migrate,
             region_scope=req.region_scope,
         )
+        track_event("sandbox_job_launched")
         return {"job": job.to_public_dict()}
     except RuntimeError as e:
         raise HTTPException(status_code=429, detail=str(e))
@@ -340,6 +360,7 @@ async def launch_real_runpod(
     job._active_hub_obj = best
     job_manager.jobs[job_id] = job
     save_job(job.to_dict(), x_api_key)
+    track_event("runpod_pod_deployed", req.gpu_type_id)
     return {"pod": pod, "target_hub": best.to_dict(), "job": job.to_public_dict()}
 
 
@@ -350,7 +371,6 @@ async def migrate_real_runpod_pod(
     x_api_key: str = Header(...),
     x_runpod_key: str = Header(...),
 ):
-    """Terminates the old RunPod pod and spins up a replacement pod in the winning clean hub."""
     if not verify_api_key(x_api_key):
         raise HTTPException(status_code=401, detail="Invalid HelioFlock API Key")
     job = job_manager.jobs.get(job_id)
@@ -425,6 +445,7 @@ async def update_settings(req: SettingsRequest, x_admin_key: str = Header("")):
 
 @app.post("/api/keys")
 async def create_key(req: CreateKeyRequest):
+    track_event("api_key_created", req.customer_name)
     return create_customer_key(req.customer_name.strip(), req.email.strip())
 
 
@@ -460,6 +481,7 @@ async def register_external_job(req: ExternalRegisterRequest, x_api_key: str = H
     job._active_hub_obj = best
     job_manager.jobs[job_id] = job
     save_job(job.to_dict(), x_api_key)
+    track_event("real_pilot_started", req.name)
     return {"job": job.to_public_dict(), "target_hub": best.to_dict()}
 
 
