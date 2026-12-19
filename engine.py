@@ -156,12 +156,37 @@ RUNTIME_CONFIG = {
     "active_simulation": "none",
 }
 
-# Dynamic behind-the-meter Stranded-Energy Partner blocks (can also be populated from DB!)
 STRANDED_ENERGY_OVERRIDES: Dict[str, dict] = {}
-
 _TELEMETRY_CACHE: Dict[str, dict] = {}
 _TELEMETRY_TS = 0.0
 _TELEMETRY_SOURCE = "none"
+
+GPU_CATALOG = [
+    {"name": "RTX A4000", "vram_gb": 16, "price_hr": 0.25, "max_gpus": 1, "tier": "Budget"},
+    {"name": "RTX 4000 Ada", "vram_gb": 20, "price_hr": 0.28, "max_gpus": 1, "tier": "Budget"},
+    {"name": "RTX 3090", "vram_gb": 24, "price_hr": 0.50, "max_gpus": 2, "tier": "Value"},
+    {"name": "RTX 4090", "vram_gb": 24, "price_hr": 0.89, "max_gpus": 2, "tier": "Fast 24GB"},
+    {"name": "RTX PRO 4500", "vram_gb": 32, "price_hr": 0.72, "max_gpus": 4, "tier": "32GB Value"},
+    {"name": "RTX 5090", "vram_gb": 32, "price_hr": 1.39, "max_gpus": 1, "tier": "Blackwell 32GB"},
+    {"name": "A40", "vram_gb": 48, "price_hr": 0.59, "max_gpus": 6, "tier": "Best $/VRAM"},
+    {"name": "L40S", "vram_gb": 48, "price_hr": 1.09, "max_gpus": 2, "tier": "Fast 48GB"},
+    {"name": "A100 PCIe", "vram_gb": 80, "price_hr": 2.09, "max_gpus": 1, "tier": "Ampere 80GB"},
+    {"name": "A100 SXM", "vram_gb": 80, "price_hr": 2.19, "max_gpus": 8, "tier": "Multi-GPU 80GB"},
+    {"name": "RTX PRO 6000", "vram_gb": 96, "price_hr": 2.69, "max_gpus": 5, "tier": "96GB Sleeper"},
+    {"name": "H100 PCIe", "vram_gb": 80, "price_hr": 2.89, "max_gpus": 1, "tier": "Hopper 80GB"},
+    {"name": "H100 NVL", "vram_gb": 94, "price_hr": 3.19, "max_gpus": 3, "tier": "Hopper 94GB"},
+    {"name": "H100 SXM", "vram_gb": 80, "price_hr": 4.39, "max_gpus": 8, "tier": "Peak FLOPS"},
+    {"name": "H200 SXM", "vram_gb": 141, "price_hr": 5.29, "max_gpus": 8, "tier": "141GB HBM3e"},
+    {"name": "B200", "vram_gb": 180, "price_hr": 8.99, "max_gpus": 6, "tier": "Blackwell 180GB"},
+    {"name": "B300", "vram_gb": 288, "price_hr": 9.29, "max_gpus": 8, "tier": "Blackwell 288GB"},
+]
+
+VRAM_REQUIREMENTS_GB = {
+    "qlora_4bit": {"7B": 14, "14B": 22, "32B": 34, "70B": 58, "120B": 110},
+    "lora_bf16": {"7B": 22, "14B": 38, "32B": 76, "70B": 160, "120B": 260},
+    "batch_inference": {"7B": 16, "14B": 32, "32B": 48, "70B": 88, "120B": 160},
+    "full_finetune": {"7B": 128, "14B": 256, "32B": 560, "70B": 1200, "120B": 2000},
+}
 
 
 @dataclass
@@ -191,7 +216,7 @@ class HubScore:
 
 async def _fetch_met_no_single(client: httpx.AsyncClient, hub: dict) -> Optional[dict]:
     url = f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={hub['lat']}&lon={hub['lon']}"
-    headers = {"User-Agent": "HelioFlock/2.0 (https://github.com/manissh069-stack/helioflock)"}
+    headers = {"User-Agent": "HelioFlock/3.0 (https://helioflock.onrender.com)"}
     try:
         resp = await client.get(url, headers=headers, timeout=6.0)
         resp.raise_for_status()
@@ -216,7 +241,7 @@ async def _fetch_all_weather_batch(client: httpx.AsyncClient) -> tuple[List[dict
         "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation",
     }
     try:
-        resp = await client.get(url, params=params, headers={"User-Agent": "HelioFlock/2.0"}, timeout=8.0)
+        resp = await client.get(url, params=params, headers={"User-Agent": "HelioFlock/3.0"}, timeout=8.0)
         resp.raise_for_status()
         payload = resp.json()
         if isinstance(payload, list) and len(payload) == len(DATA_CENTER_HUBS):
@@ -389,13 +414,8 @@ def evaluate_data_gravity_preflight(
     gpus: int,
     hours: float,
 ) -> dict:
-    """
-    Solves Weakness #2 honestly: checks if AWS/GCP egress fees or massive datasets
-    would destroy migration ROI before the job ever launches.
-    """
     egress_rate = 0.09 if source_cloud.lower() in ("aws", "gcp", "azure") else 0.0
     estimated_egress_cost = round(dataset_gb * egress_rate, 2)
-    # Estimate gross savings (~$1.40/hr per GPU vs legacy cloud)
     estimated_gross_savings = round(gpus * hours * 1.40, 2)
     net_benefit = round(estimated_gross_savings - estimated_egress_cost, 2)
 
@@ -476,3 +496,73 @@ async def evaluate_all_hubs(region_scope: str = "ALL") -> List[HubScore]:
         for h in filtered_hubs
     ]
     return sorted(scored, key=lambda x: x.flock_score, reverse=True)
+
+
+async def recommend_gpu_setup(
+    model_size: str,
+    task_type: str,
+    dataset_gb: float,
+    source_cloud: str,
+    hours: float,
+    region_scope: str = "ALL",
+) -> dict:
+    vram_needed = VRAM_REQUIREMENTS_GB.get(task_type, VRAM_REQUIREMENTS_GB["qlora_4bit"]).get(model_size, 34)
+
+    candidates = []
+    for gpu in GPU_CATALOG:
+        for count in (1, 2, 4, 8):
+            if count > gpu["max_gpus"]:
+                continue
+            total_vram = gpu["vram_gb"] * count
+            if total_vram >= vram_needed:
+                total_hr = round(gpu["price_hr"] * count, 2)
+                total_job_cost = round(total_hr * hours, 2)
+                candidates.append({
+                    "label": f"{count}x {gpu['name']}",
+                    "gpu_count": count,
+                    "gpu_name": gpu["name"],
+                    "total_vram_gb": total_vram,
+                    "price_hr": total_hr,
+                    "total_job_cost_usd": total_job_cost,
+                    "cost_per_gb_hr": round(total_hr / total_vram, 4),
+                    "tier": gpu["tier"],
+                })
+                break
+
+    candidates.sort(key=lambda c: c["price_hr"])
+    top_picks = candidates[:4]
+
+    h100_count = max(1, (vram_needed + 79) // 80)
+    naive_hr = round(min(8, h100_count) * 4.39, 2)
+    naive_total = round(naive_hr * hours, 2)
+
+    best_pick = top_picks[0] if top_picks else None
+    savings_usd = round(max(0.0, naive_total - best_pick["total_job_cost_usd"]), 2) if best_pick else 0.0
+    savings_pct = round((savings_usd / naive_total) * 100, 1) if (naive_total > 0 and best_pick) else 0.0
+
+    hubs = await evaluate_all_hubs(region_scope)
+    best_hub = hubs[0]
+
+    egress_rate = 0.09 if source_cloud.lower() in ("aws", "gcp", "azure") else 0.0
+    egress_cost = round(dataset_gb * egress_rate, 2)
+    egress_warning = None
+    if egress_cost > max(10.0, savings_usd * 0.4):
+        egress_warning = (
+            f"Data-Gravity Alert: Pulling {dataset_gb} GB out of {source_cloud.upper()} adds ~${egress_cost} egress fee. "
+            "Keep data in HuggingFace/R2 ($0 egress) or stay in-cloud."
+        )
+
+    return {
+        "model_size": model_size,
+        "task_type": task_type,
+        "vram_needed_gb": vram_needed,
+        "hours": hours,
+        "region_scope": region_scope.upper(),
+        "top_picks": top_picks,
+        "naive_h100_cost_usd": naive_total,
+        "estimated_savings_usd": savings_usd,
+        "savings_pct": savings_pct,
+        "egress_cost_usd": egress_cost,
+        "egress_warning": egress_warning,
+        "recommended_clean_hub": best_hub.to_dict(),
+    }

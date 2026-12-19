@@ -25,17 +25,27 @@ from engine import (
     STRANDED_ENERGY_OVERRIDES,
     evaluate_all_hubs,
     evaluate_data_gravity_preflight,
+    recommend_gpu_setup,
 )
 from providers import deploy_runpod_pod, fetch_vast_live_offers, terminate_runpod_pod
 from runner import JobRecord, job_manager
 
-app = FastAPI(title="HelioFlock OS", version="2.1.0")
+app = FastAPI(title="HelioFlock OS", version="3.0.0")
 init_db()
 
 for p in load_energy_partners():
     STRANDED_ENERGY_OVERRIDES[p["hub_id"]] = p
 
 ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()
+
+
+class OptimizeRequest(BaseModel):
+    model_size: str = "32B"
+    task_type: str = "qlora_4bit"
+    dataset_gb: float = Field(25.0, ge=0.0, le=50000.0)
+    source_cloud: str = "hf"
+    hours: float = Field(20.0, ge=1.0, le=720.0)
+    region_scope: str = "ALL"
 
 
 class LaunchJobRequest(BaseModel):
@@ -125,7 +135,7 @@ async def founder_stats(admin_key: str = Query("")):
 async def health():
     return {
         "status": "ok",
-        "version": "2.1.0",
+        "version": "3.0.0",
         "database": "postgresql" if _is_pg() else "sqlite",
         "r2_configured": bool(os.getenv("R2_BUCKET_NAME")),
         "energy_partners_count": len(STRANDED_ENERGY_OVERRIDES),
@@ -141,6 +151,25 @@ async def serve_ui():
 async def download_cli():
     track_event("cli_downloaded")
     return FileResponse("cli.py", media_type="text/x-python", filename="cli.py")
+
+
+@app.get("/download/guard.py")
+async def download_guard():
+    track_event("guard_downloaded")
+    return FileResponse("guard.py", media_type="text/x-python", filename="guard.py")
+
+
+@app.post("/api/optimize")
+async def optimize_gpu_choice(req: OptimizeRequest):
+    track_event("optimizer_used", f"{req.model_size}_{req.task_type}")
+    return await recommend_gpu_setup(
+        model_size=req.model_size,
+        task_type=req.task_type,
+        dataset_gb=req.dataset_gb,
+        source_cloud=req.source_cloud,
+        hours=req.hours,
+        region_scope=req.region_scope,
+    )
 
 
 @app.get("/api/radar")

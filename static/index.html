@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HelioFlock v2.1 — Biomimetic Compute &amp; Energy Clearinghouse</title>
-  <meta name="description" content="HelioFlock routes AI training &amp; batch workloads toward cheaper GPUs, cold-air cooling, and live renewable grids—with AWS egress preflight and verified CO2/water receipts." />
-  <meta property="og:title" content="HelioFlock — Biomimetic GPU &amp; Clean-Energy Router" />
-  <meta property="og:description" content="Cut AI training bills 35–50% while saving freshwater &amp; carbon. Live UK/EU grid telemetry, region pinning, and RunPod BYOC." />
+  <title>HelioFlock v3.0 — Instant Cloud GPU Cost, VRAM &amp; Clean-Grid Optimizer</title>
+  <meta name="description" content="Find the cheapest cloud GPU for your model size in 5 seconds, check AWS egress traps, stop idle pods overnight with IdleGuard, and route to live clean-energy hubs." />
+  <meta property="og:title" content="HelioFlock — Stop Overpaying 40–80% on Cloud GPUs" />
+  <meta property="og:description" content="Instant GPU $/VRAM optimizer, AWS egress check, 1-line IdleGuard pod auto-stopper, and live clean-grid telemetry." />
   <meta property="og:url" content="https://helioflock.onrender.com" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     body { background-color: #070b14; color: #e2e8f0; }
-    #map { height: 420px; border-radius: 0.75rem; background: #0b1120; }
+    #map { height: 400px; border-radius: 0.75rem; background: #0b1120; }
     .leaflet-container { background: #0b1120; }
     .leaflet-tile-pane {
       filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(40%);
@@ -21,19 +21,19 @@
   </style>
 </head>
 <body class="min-h-screen font-sans antialiased">
-  <div class="max-w-7xl mx-auto px-4 py-5 space-y-5">
+  <div class="max-w-7xl mx-auto px-4 py-5 space-y-6">
 
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
       <div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="inline-block w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
-          <h1 class="text-2xl font-bold tracking-tight text-white">HelioFlock <span class="text-emerald-400 text-sm font-medium">v2.1</span></h1>
-          <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Multi-Cloud + Energy Exchange</span>
+          <h1 class="text-2xl font-bold tracking-tight text-white">HelioFlock <span class="text-emerald-400 text-sm font-medium">v3.0</span></h1>
+          <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Zero-Login GPU Optimizer</span>
           <span id="infra-badge" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Connecting...</span>
           <span id="spread-badge" class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">Spread: --%</span>
         </div>
-        <p class="text-xs text-slate-400 mt-1">Connects flexible AI workloads to cold-air hubs, live spot GPUs, UK/EU live grids &amp; curtailed behind-the-meter clean power.</p>
+        <p class="text-xs text-slate-400 mt-1">Stop overpaying on cloud GPUs &amp; idle pods. Instant $/VRAM calculator, AWS egress guard &amp; live clean-grid routing.</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -43,6 +43,94 @@
         <button onclick="toggleKeyModal()" class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
           + Get Free API Key &amp; CLI
         </button>
+      </div>
+    </div>
+
+    <!-- HERO TOOL: 5-Second Zero-Login GPU Cost & Clean-Grid Optimizer -->
+    <div class="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 border border-emerald-500/35 rounded-2xl p-5 space-y-4 shadow-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-lg font-bold text-white">5-Second GPU Cost &amp; VRAM Optimizer <span class="text-xs font-normal text-emerald-400 ml-1">(No Signup Required)</span></h2>
+          <p class="text-xs text-slate-400">Pick your model &amp; task to see the cheapest $/VRAM GPU setup, AWS egress risk, cleanest region, and a 1-line IdleGuard auto-stopper.</p>
+        </div>
+        <a href="/download/guard.py" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-semibold">
+          Download guard.py (Idle Auto-Stop)
+        </a>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
+        <div>
+          <label class="block text-slate-400 mb-1">Model Size</label>
+          <select id="opt-model" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white font-semibold">
+            <option value="7B">7B – 8B</option>
+            <option value="14B">14B</option>
+            <option value="32B" selected>32B</option>
+            <option value="70B">70B</option>
+            <option value="120B">120B+</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Workload</label>
+          <select id="opt-task" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white font-semibold">
+            <option value="qlora_4bit" selected>QLoRA (4-bit)</option>
+            <option value="lora_bf16">LoRA (BF16)</option>
+            <option value="batch_inference">Batch Inference</option>
+            <option value="full_finetune">Full Fine-Tune</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Dataset Source</label>
+          <select id="opt-cloud" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white font-semibold">
+            <option value="hf" selected>HuggingFace / R2 ($0)</option>
+            <option value="aws">AWS S3 ($0.09/GB)</option>
+            <option value="gcp">GCP Storage ($0.09/GB)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Dataset (GB)</label>
+          <input id="opt-data" type="number" value="25" min="0" max="50000" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white" />
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Run Hours</label>
+          <input id="opt-hours" type="number" value="20" min="1" max="720" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white" />
+        </div>
+        <div class="flex items-end">
+          <button onclick="runOptimizer()" class="w-full py-2.5 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition">
+            Find Best GPU
+          </button>
+        </div>
+      </div>
+
+      <!-- Optimizer Result Box -->
+      <div id="opt-result" class="hidden space-y-3 pt-2 border-t border-slate-800/80">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="bg-slate-950/90 border border-emerald-500/40 rounded-xl p-3">
+            <div class="text-[11px] text-slate-400">Minimum VRAM Needed</div>
+            <div id="opt-vram" class="text-xl font-bold text-white">-- GB</div>
+            <div id="opt-savings" class="text-xs text-emerald-400 font-semibold mt-0.5">--</div>
+          </div>
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
+            <div class="text-[11px] text-slate-400">Best Clean-Grid &amp; Cold Hub Right Now</div>
+            <div id="opt-hub" class="text-base font-bold text-sky-300 mt-0.5">--</div>
+            <div id="opt-hub-meta" class="text-[11px] text-slate-400 mt-0.5">--</div>
+          </div>
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
+            <div class="text-[11px] text-slate-400">Egress / Transfer Check</div>
+            <div id="opt-egress" class="text-xs font-semibold mt-1">--</div>
+          </div>
+        </div>
+
+        <!-- Ranked GPU Cards -->
+        <div id="opt-picks" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs"></div>
+
+        <!-- 1-Line IdleGuard Command -->
+        <div class="bg-slate-950 border border-amber-500/30 rounded-xl p-3 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-bold text-amber-300">Stop Idle Overnight Waste (1-Line IdleGuard — Zero Signup):</span>
+            <button onclick="copyGuardCmd()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold">Copy Command</button>
+          </div>
+          <pre id="opt-guard-cmd" class="bg-black/70 p-2 rounded text-[11px] text-slate-300 overflow-x-auto select-all"></pre>
+        </div>
       </div>
     </div>
 
@@ -79,7 +167,7 @@
     <!-- Investor Mode Switch + Impact Bar -->
     <div class="space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="text-slate-400">Investor Transparency Filter:</span>
+        <span class="text-slate-400">Live Platform Telemetry &amp; Investor Transparency Filter:</span>
         <div class="flex items-center gap-1.5 bg-slate-900 p-1 rounded-lg border border-slate-800">
           <button id="mode-all" onclick="setMode('all')" class="px-3 py-1 rounded bg-emerald-500/20 text-emerald-300 font-semibold">All Runs (incl. Sandbox)</button>
           <button id="mode-pilots" onclick="setMode('pilots')" class="px-3 py-1 rounded text-slate-400 hover:text-white font-semibold">Real External Pilots Only (<span id="pilot-count">0</span>)</button>
@@ -126,7 +214,7 @@
       </div>
     </div>
 
-    <!-- Top Row: Map + 3-Tab Launch & Preflight Control Panel -->
+    <!-- Map + 3-Tab Launch & Preflight Control Panel -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <div class="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-xl p-3">
         <div class="flex items-center justify-between mb-2 px-1">
@@ -144,7 +232,6 @@
             <button id="tab-preflight" onclick="switchTab('preflight')" class="py-1.5 rounded text-slate-400 hover:text-white">Data Preflight</button>
           </div>
 
-          <!-- Tab 1: Sandbox Launch -->
           <div id="panel-sandbox" class="space-y-3 text-sm">
             <div>
               <label class="block text-xs text-slate-400 mb-1">Job Name</label>
@@ -165,12 +252,11 @@
               Auto-migrate only when Net ROI &gt; $0
             </label>
             <button onclick="launchJob()" class="mt-2 w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
-              Launch &amp; Auto-Route Job
+              Launch &amp; Auto-Route Demo
             </button>
             <p id="launch-msg" class="text-xs text-rose-400 hidden"></p>
           </div>
 
-          <!-- Tab 2: Real RunPod BYOC -->
           <div id="panel-runpod" class="hidden space-y-2.5 text-xs">
             <p class="text-slate-400">Deploys a real GPU pod using your RunPod key ephemerally (never saved). Counts as a Real Pilot.</p>
             <input id="rp-hf-key" placeholder="HelioFlock API Key (e.g. hf_demo_key_123)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-white" />
@@ -189,7 +275,6 @@
             <p id="rp-msg" class="text-xs text-amber-300 hidden"></p>
           </div>
 
-          <!-- Tab 3: Data-Gravity Preflight Guardrail -->
           <div id="panel-preflight" class="hidden space-y-2.5 text-xs">
             <p class="text-slate-400">Checks AWS/GCP egress fees vs. compute savings before moving a workload.</p>
             <div class="grid grid-cols-2 gap-2">
@@ -342,6 +427,62 @@
     let currentRegion = 'ALL';
     let activeWorkspaceKey = '';
     let jobMode = 'all';
+
+    async function runOptimizer() {
+      const res = await fetch('/api/optimize', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          model_size: document.getElementById('opt-model').value,
+          task_type: document.getElementById('opt-task').value,
+          source_cloud: document.getElementById('opt-cloud').value,
+          dataset_gb: parseFloat(document.getElementById('opt-data').value || '25'),
+          hours: parseFloat(document.getElementById('opt-hours').value || '20'),
+          region_scope: currentRegion,
+        })
+      });
+      const d = await res.json();
+      document.getElementById('opt-result').classList.remove('hidden');
+      document.getElementById('opt-vram').textContent = `${d.vram_needed_gb} GB VRAM`;
+      document.getElementById('opt-savings').textContent = d.estimated_savings_usd > 0
+        ? `Save ~$${d.estimated_savings_usd} (${d.savings_pct}%) vs H100 SXM ($${d.naive_h100_cost_usd})`
+        : `Estimated ${d.hours}h run`;
+
+      const hub = d.recommended_clean_hub;
+      document.getElementById('opt-hub').textContent = hub.name;
+      document.getElementById('opt-hub-meta').textContent = `${hub.temp_c}°C • ${hub.effective_clean_pct}% Clean • ${hub.water_liters_per_kwh} L/kWh`;
+
+      const eg = document.getElementById('opt-egress');
+      if (d.egress_warning) {
+        eg.className = 'text-xs font-semibold mt-1 text-rose-400';
+        eg.textContent = d.egress_warning;
+      } else {
+        eg.className = 'text-xs font-semibold mt-1 text-emerald-400';
+        eg.textContent = `Safe ($${d.egress_cost_usd} egress). Optimal for cross-region placement.`;
+      }
+
+      document.getElementById('opt-picks').innerHTML = d.top_picks.map((p, idx) => `
+        <div class="bg-slate-950 rounded-xl p-3 border ${idx === 0 ? 'border-emerald-500/60' : 'border-slate-800'}">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-white">${esc(p.label)}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded ${idx === 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${idx === 0 ? 'BEST PICK' : esc(p.tier)}</span>
+          </div>
+          <div class="text-lg font-extrabold text-amber-300 mt-1">$${Number(p.price_hr).toFixed(2)}/hr</div>
+          <div class="text-[11px] text-slate-400">${esc(p.total_vram_gb)} GB VRAM • $${Number(p.total_job_cost_usd).toFixed(2)} for ${esc(d.hours)}h</div>
+          <div class="text-[10px] text-sky-300 mt-0.5">$${Number(p.cost_per_gb_hr).toFixed(3)} / GB / hr</div>
+        </div>
+      `).join('');
+
+      const bestRate = d.top_picks.length ? d.top_picks[0].price_hr : 1.0;
+      const origin = window.location.origin;
+      document.getElementById('opt-guard-cmd').textContent =
+        `curl -sL ${origin}/download/guard.py -o guard.py && python3 guard.py --idle-mins 15 --hourly-rate ${bestRate}`;
+    }
+
+    function copyGuardCmd() {
+      const cmd = document.getElementById('opt-guard-cmd').textContent;
+      navigator.clipboard.writeText(cmd);
+    }
 
     function switchTab(tab) {
       ['sandbox', 'runpod', 'preflight'].forEach(t => {
